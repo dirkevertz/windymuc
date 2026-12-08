@@ -1,9 +1,15 @@
 <!DOCTYPE html>
-<html>
+<html lang="de">
   <head>
+    <meta charset="utf-8" />
     <title>Webcam Riemer See</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
+      :root {
+        --panel-height: min(400px, 100vh); /* Widget-Inhalt ist knapp 400 px hoch */
+        --widget-width: 360px; /* Breite, für die das Widget gebaut ist */
+      }
+
       body {
         margin: 0; /* Entferne Standard-Margins */
       }
@@ -19,18 +25,61 @@
         position: fixed;
         bottom: 0; /* Chart am unteren Rand andocken */
         left: 0;
-        width: 100%;
-        height: 40%; /* Chart nimmt 1/3 der Bildhöhe ein */
+        width: calc(100% - var(--widget-width) - 1px); /* Platz für das Widget rechts */
+        height: var(--panel-height); /* gleiche Höhe wie das Widget: eine Leiste */
+        box-sizing: border-box;
+        padding: 8px 12px;
         z-index: 2;
-        /* Hintergrund transparent machen */
-        background-color: rgba(255, 255, 255, 0.8);
+        background-color: rgba(255, 255, 255, 0.94);
+        border-top: 1px solid #d0d7de;
         display: flex;
         justify-content: center;
       }
 
       .chart-container canvas {
-        width: 80%;
-        height: auto;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Boardiction-Widget: Vorhersage rechts neben der Messung */
+      .boardiction-widget {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        width: var(--widget-width);
+        height: var(--panel-height);
+        z-index: 5;
+        background-color: white;
+        border-top: 1px solid #d0d7de;
+        border-left: 1px solid #d0d7de;
+      }
+
+      .boardiction-widget iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
+      /* Widget ausgeblendet: Messung wieder über die volle Breite */
+      body.widget-hidden .boardiction-widget {
+        display: none;
+      }
+
+      body.widget-hidden .chart-container {
+        width: 100%;
+      }
+
+      /* Schmale Fenster: Widget liegt über der Messung, der Knopf schaltet um */
+      @media (max-width: 760px) {
+        .chart-container {
+          width: 100%;
+        }
+
+        .boardiction-widget {
+          width: 100%;
+          border-left: 0;
+        }
       }
 
       .image-container {
@@ -127,7 +176,7 @@
   </head>
 
   <body>
-    <div class="orientation-hint">
+    <div class="orientation-hint" id="orientation-hint">
       Bitte drehen Sie Ihr Gerät für eine optimale Darstellung.
     </div>
     <div>
@@ -146,8 +195,14 @@
           <button class="navigation-button" id="calendarButton">
             &#128197;
           </button>
+          <button class="navigation-button" id="windButton" title="Windvorhersage ein/aus" aria-pressed="true">
+            &#127788;
+          </button>
         </div>
         <div id="calendar"></div>
+        <div class="boardiction-widget" id="boardictionWidget">
+          <iframe src="https://boardiction.com/widget/riemer-see?lang=de&amp;skin=light&amp;details=wind&amp;unit=kmh&amp;site=dirkevertz.github.io" width="360" height="400" loading="lazy" referrerpolicy="strict-origin" title="Windvorhersage Riemer See – Boardiction"></iframe>
+        </div>
         <div class="chart-container">
           <canvas id="myChart"></canvas>
         </div>
@@ -172,6 +227,14 @@
         // Hinweis beim Laden der Seite und bei Änderung der Ausrichtung überprüfen
         window.addEventListener("load", checkOrientation);
         window.addEventListener("orientationchange", checkOrientation);
+        window.addEventListener("resize", checkOrientation);
+
+        // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
+        const windButton = document.getElementById("windButton");
+        windButton.addEventListener("click", function () {
+          const hidden = document.body.classList.toggle("widget-hidden");
+          windButton.setAttribute("aria-pressed", String(!hidden));
+        });
 
         function createImageUrl(date, cam) {
           let dateString =
@@ -210,12 +273,20 @@
           let imgLeft = new Image();
           let imgRight = new Image();
 
+          // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
+          const MAX_FALLBACKS = 18;
+          let fallbacks = 0;
+
           function loadImage(img, url, cam, callback) {
             img.onload = function () {
               callback(url);
             };
 
             img.onerror = function () {
+              if (++fallbacks > MAX_FALLBACKS) {
+                console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
+                return;
+              }
               console.log(
                 "Fehler beim Laden des Bildes von " +
                   url +
@@ -308,7 +379,7 @@
 
         calendarButton.addEventListener("click", function () {
           // Kalender ein- oder ausblenden
-          if (calendar.style.display === "none") {
+          if (getComputedStyle(calendar).display === "none") {
             calendar.style.display = "block";
           } else {
             calendar.style.display = "none";
@@ -325,6 +396,7 @@
         function selectDateTime() {
           const calendarInput = document.getElementById("calendarInput");
           const selectedDateTime = new Date(calendarInput.value);
+          if (isNaN(selectedDateTime.getTime())) return; // nichts gewählt
           showData(selectedDateTime);
           calendar.style.display = "none"; // Kalender wieder verstecken
         }
@@ -336,7 +408,7 @@
 
         setInterval(updateImages, 60000);
       </script>
-      <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
       <script>
         document.addEventListener("DOMContentLoaded", function () {
           const chartContainer = document.getElementById("myChart");
@@ -348,6 +420,7 @@
             .then((data) => {
               const windAvg = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
+                t: item.timestamp * 1000, // für den Klick: Bild zu diesem Zeitpunkt
                 y: item.wind_avg * 3.6, // m/s in km/h umrechnen
               }));
               /*
@@ -357,6 +430,7 @@
                         }));*/
               const windMax = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
+                t: item.timestamp * 1000,
                 y: item.wind_max * 3.6, // m/s in km/h umrechnen
               }));
 
@@ -413,30 +487,11 @@
                 );
                 if (activePoints.length) {
                   const firstPoint = activePoints[0];
-                  const label = myChart.data.labels[firstPoint.index];
-                  const value =
+                  const point =
                     myChart.data.datasets[firstPoint.datasetIndex].data[
                       firstPoint.index
                     ];
-                  //alert(`Label: ${label}, Wert: ${value}`);
-                  // Hier wird die Funktion aufgerufen, die Datum und Uhrzeit verarbeitet
-                  // Hier wird die Funktion aufgerufen, die Datum und Uhrzeit verarbeitet
-                  const regex =
-                    /(\d{2})[\/\.](\d{2})[\/\.](\d{4}), (\d{2}):(\d{2}):(\d{2})/;
-                  const match = label.match(regex);
-
-                  if (match) {
-                    const [, day, month, year, hours, minutes, seconds] = match;
-                    const date = new Date(
-                      year,
-                      month - 1,
-                      day,
-                      hours,
-                      minutes,
-                      seconds
-                    );
-                    showData(date);
-                  }
+                  showData(new Date(point.t));
                 }
               };
             });
