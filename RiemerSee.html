@@ -758,7 +758,7 @@
           // Kreis so groß, dass er das Objekt mit Rand umfasst; scale = aktuelle Vergrößerung des Bildes
           const sizeMarkers = (scale) =>
             markers.forEach((m) => {
-              const d = Math.max(24, m.objSize * scale * 1.6 + 14); // Durchmesser auf dem Bildschirm
+              const d = Math.max(20, m.objSize * scale * 1.25 + 10); // Durchmesser auf dem Bildschirm
               m.style.width = m.style.height = d + "px";
               m.style.margin = -d / 2 + "px 0 0 " + -d / 2 + "px";
               m.style.transform = "scale(" + 1 / scale + ")";

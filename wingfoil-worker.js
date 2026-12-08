@@ -354,7 +354,8 @@ function sunElevation(date, lat, lon) {
 
 // Position im Bild "full" → Kachel und Pixel im Bild "h2800", das die Seite zeigt
 function toH2800(fullX, fullY) {
-  const X = (fullX * H2800_W) / FULL_W;
+  // Das h2800-Bild ist gegenüber dem hochaufgelösten um 3 px nach rechts versetzt (gemessen an 3 Tagen, 8 Stellen)
+  const X = (fullX * H2800_W) / FULL_W + 3;
   const Y = (fullY * H2800_H) / FULL_H;
   const tile = Math.floor(X / H2800_TILE);
   return { tile, x: X - tile * H2800_TILE, y: Y };
