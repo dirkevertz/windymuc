@@ -71,15 +71,19 @@
         width: 100%;
       }
 
-      /* Schmale Fenster: Widget liegt über der Messung, der Knopf schaltet um */
-      @media (max-width: 760px) {
+      /* Handy: nur Platz für eines von beiden. Standard ist die Vorhersage,
+         der Knopf zeigt stattdessen die Messung über die volle Breite. */
+      @media (max-width: 760px), (max-height: 500px) {
         .chart-container {
-          width: 100%;
+          display: none;
+        }
+
+        body.widget-hidden .chart-container {
+          display: flex;
         }
 
         .boardiction-widget {
-          width: 100%;
-          border-left: 0;
+          max-width: 100%;
         }
       }
 
@@ -234,10 +238,6 @@
 
         // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
         const windButton = document.getElementById("windButton");
-        if (window.matchMedia("(max-width: 760px), (max-height: 500px)").matches) {
-          document.body.classList.add("widget-hidden"); // kein Platz neben der Webcam
-          windButton.setAttribute("aria-pressed", "false");
-        }
         windButton.addEventListener("click", function () {
           const hidden = document.body.classList.toggle("widget-hidden");
           windButton.setAttribute("aria-pressed", String(!hidden));
@@ -295,6 +295,7 @@
                 console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
                 timestamp = requestedTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
                 updateTimestamp();
+                document.getElementById("timestamp").textContent += " – kein Bild";
                 return;
               }
               console.log(
@@ -380,9 +381,7 @@
         });
 
         nextButton.addEventListener("click", function () {
-          auto = false;
-          timestamp = getNextTimestamp(timestamp);
-          updateImages();
+          showData(getNextTimestamp(timestamp)); // in der Zukunft gibt es keine Bilder
         });
 
         const calendarButton = document.getElementById("calendarButton");
@@ -516,7 +515,7 @@
         });
         // Funktion zum Anzeigen der Daten
         function showData(date) {
-          //alert(date);
+          if (date != null && date > new Date()) date = null; // Zukunft → aktuelles Bild
           if (date != null) {
             timestamp = date;
             auto = false;
