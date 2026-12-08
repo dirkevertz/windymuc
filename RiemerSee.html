@@ -90,6 +90,11 @@
         width: 100%;
       }
 
+      /* Zeitpunkt in der Vergangenheit: die Vorhersage gilt für heute, also blass */
+      body.past-time .boardiction-widget iframe {
+        opacity: 0.3; /* nur der Inhalt; der weiße Hintergrund bleibt, sonst scheint die Webcam durch */
+      }
+
       /* Handy: nur Platz für eines von beiden. Standard ist die Vorhersage,
          der Knopf zeigt stattdessen die Messung über die volle Breite. */
       @media (max-width: 760px), (max-height: 500px) {
@@ -431,6 +436,7 @@
           document.getElementById("timestamp").textContent =
             dateString + " " + timeString + star;
           markChart();
+          document.body.classList.toggle("past-time", !auto);
         }
 
         // Gewählten Zeitpunkt im Diagramm zeigen. Die Station liefert nur die
