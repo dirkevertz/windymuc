@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
       :root {
-        --panel-height: min(400px, 100vh); /* Widget-Inhalt ist knapp 400 px hoch */
+        --panel-height: min(400px, 50vh); /* Messung: höchstens halbe Höhe, Webcam bleibt sichtbar */
+        --widget-height: min(400px, calc(100vh - 80px)); /* Widget-Inhalt ist knapp 400 px hoch; Knöpfe oben bleiben frei */
         --widget-width: 360px; /* Breite, für die das Widget gebaut ist */
       }
 
@@ -47,7 +48,7 @@
         right: 0;
         bottom: 0;
         width: var(--widget-width);
-        height: var(--panel-height);
+        height: var(--widget-height);
         z-index: 5;
         background-color: white;
         border-top: 1px solid #d0d7de;
@@ -103,7 +104,7 @@
         position: fixed;
         top: 10px;
         left: 10px;
-        z-index: 3;
+        z-index: 6; /* über dem Widget, damit der Knopf erreichbar bleibt */
         background-color: rgba(0, 0, 0, 0.5);
         color: white;
         padding: 5px;
@@ -136,7 +137,7 @@
         position: fixed;
         top: 40px; /* Platz für den Timestamp lassen */
         left: 10px;
-        z-index: 3;
+        z-index: 6; /* über dem Widget, damit der Knopf erreichbar bleibt */
         display: flex;
       }
 
@@ -166,7 +167,7 @@
         position: fixed;
         top: 70px; /* Unterhalb der Buttons */
         left: 10px;
-        z-index: 4; /* Über den anderen Elementen */
+        z-index: 7; /* Über den anderen Elementen */
         background-color: white;
         border: 1px solid gray;
         padding: 10px;
@@ -210,6 +211,8 @@
 
       <script>
         function checkOrientation() {
+          // Nur auf Touch-Geräten; am Desktop entscheidet die CSS-Regel
+          if (!window.matchMedia("(pointer: coarse)").matches) return;
           if (window.innerWidth < window.innerHeight) {
             // Gerät ist im Hochformat
             document.getElementById("orientation-hint").style.display = "block";
@@ -227,10 +230,13 @@
         // Hinweis beim Laden der Seite und bei Änderung der Ausrichtung überprüfen
         window.addEventListener("load", checkOrientation);
         window.addEventListener("orientationchange", checkOrientation);
-        window.addEventListener("resize", checkOrientation);
 
         // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
         const windButton = document.getElementById("windButton");
+        if (window.matchMedia("(max-width: 760px), (max-height: 500px)").matches) {
+          document.body.classList.add("widget-hidden"); // kein Platz neben der Webcam
+          windButton.setAttribute("aria-pressed", "false");
+        }
         windButton.addEventListener("click", function () {
           const hidden = document.body.classList.toggle("widget-hidden");
           windButton.setAttribute("aria-pressed", String(!hidden));
@@ -276,6 +282,7 @@
           // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
           const MAX_FALLBACKS = 18;
           let fallbacks = 0;
+          let startTimestamp = timestamp;
 
           function loadImage(img, url, cam, callback) {
             img.onload = function () {
@@ -285,6 +292,8 @@
             img.onerror = function () {
               if (++fallbacks > MAX_FALLBACKS) {
                 console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
+                timestamp = startTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
+                updateTimestamp();
                 return;
               }
               console.log(
@@ -302,6 +311,8 @@
           }
 
           loadImage(imgLeft, urlLeft, 9, function (finalUrlLeft) {
+            fallbacks = 0; // eigenes Budget für das rechte Bild
+            startTimestamp = timestamp;
             loadImage(imgRight, createImageUrl(timestamp, 10), 10, function (finalUrlRight) {
               replaceImage("imageLeft", finalUrlLeft);
               replaceImage("imageRight", finalUrlRight);
@@ -416,7 +427,10 @@
           fetch(
             "https://windyapp.co/apiV9.php?method=getMeteostationDataAndInfo&meteostationID=DWD_3379"
           )
-            .then((response) => response.json())
+            .then((response) => {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
             .then((data) => {
               const windAvg = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
@@ -494,6 +508,10 @@
                   showData(new Date(point.t));
                 }
               };
+            })
+            .catch((error) => {
+              console.log("Winddaten nicht geladen: " + error);
+              chartContainer.parentNode.textContent = "Winddaten gerade nicht verfügbar.";
             });
         });
         // Funktion zum Anzeigen der Daten
