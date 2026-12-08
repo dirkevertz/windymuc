@@ -60,16 +60,30 @@ function tileUrl(date, col, row) {
   );
 }
 
-// Wechselt die Seite den Zeitpunkt, bricht sie laufende Downloads ab, damit das normale Bild nicht dahinter wartet
-let fetchCtl = new AbortController();
+// Downloads NICHT abbrechen: abgebrochene Downloads ließen in Chrome die gemeinsame Verbindung zu Panomax
+// hängen, danach luden auch die normalen Bilder nicht mehr. Niedrige Priorität reicht, das Bild kommt trotzdem zuerst.
+// Panomax drosselt, wenn zu viele Downloads auf einmal kommen – dann hängen auch die normalen Bilder der Seite.
+// Darum höchstens 3 Kacheln gleichzeitig; Kacheln für verworfene Anfragen werden gar nicht erst geladen.
+const MAX_PARALLEL = 3;
+let active = 0;
+const waiting = [];
+let tileGen = 0; // steigt bei jedem Abbruch der Seite
 
 async function loadTile(url) {
+  const gen = tileGen;
+  if (active >= MAX_PARALLEL) await new Promise((r) => waiting.push(r));
+  active++;
   try {
-    const res = await fetch(url, { signal: fetchCtl.signal, priority: "low" });
+    if (gen !== tileGen) return null; // inzwischen verworfen
+    const res = await fetch(url, { priority: "low" });
     if (!res.ok) return null;
     return await createImageBitmap(await res.blob());
   } catch (e) {
     return null;
+  } finally {
+    active--;
+    const next = waiting.shift();
+    if (next) next();
   }
 }
 
@@ -513,9 +527,8 @@ async function run(id, targetMs, nowMs) {
 
 self.onmessage = async (e) => {
   if (e.data.cancel) {
-    latestId = -1; // laufende Rechnung verwerfen
-    fetchCtl.abort();
-    fetchCtl = new AbortController();
+    latestId = -1; // laufende Rechnung verwerfen (angefangene Downloads laufen zu Ende und landen im Zwischenspeicher)
+    tileGen++; // noch nicht begonnene Downloads auslassen
     return;
   }
   const { id, target, now } = e.data;
