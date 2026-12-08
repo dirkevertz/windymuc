@@ -116,12 +116,8 @@
         width: 100%; /* Nutze die volle Bildschirmbreite */
         overflow: hidden; /* Verhindert, dass Bilder über den Container hinausragen */
         transform: scale(1.93);
-        clip-path: polygon(
-          20% 10%,
-          80% 10%,
-          80% 90%,
-          20% 90%
-        ); /* Beispiel: Ausschnitt in Form eines Trapezes */
+        clip-path: inset(10% 20%); /* mittlerer Ausschnitt */
+        transition: transform 0.6s ease, transform-origin 0.6s ease, clip-path 0.6s ease;
       }
 
       .image {
@@ -135,6 +131,14 @@
       }
 
       /* Wingfoiler-Erkennung: Kreis im Bild und Schild oben rechts */
+      .image-container.wing-zoomed {
+        cursor: zoom-out;
+      }
+
+      .image-container.wing-zoomable:not(.wing-zoomed) {
+        cursor: zoom-in;
+      }
+
       .wing-marker {
         position: absolute;
         width: 18px;
@@ -268,6 +272,10 @@
           width: auto;
           height: calc(var(--phone-image-height, 100vh) / 0.4); /* 40 % der Bildhöhe sichtbar */
           vertical-align: top;
+        }
+
+        .image-container.wing-zoomed .image {
+          height: calc(var(--phone-image-height, 100vh) / 0.16); /* Wingfoiler gefunden: näher ran */
         }
 
         .wing-badge {
@@ -532,7 +540,11 @@
         document.getElementById("imageLeft").addEventListener("load", centerLake);
         window.matchMedia("(orientation: portrait)").addEventListener("change", function () {
           lakeCentered = false;
-          setTimeout(centerLake, 300); // Größe steht erst nach dem Drehen fest
+          setTimeout(function () {
+            centerLake(); // Größe steht erst nach dem Drehen fest
+            wingView = null; // danach wieder auf die Treffer
+            if (wingShown !== null && wingResults.has(wingShown)) showWings(wingResults.get(wingShown));
+          }, 300);
         });
 
         function updateTimestamp() {
@@ -676,7 +688,6 @@
         const wingResults = new Map(); // Zeit (ms) → Ergebnis des Workers
         let wingWorker = null;
         let wingRequest = 0;
-        let wingScrolled = null;
         let wingShown = null; // Zeitpunkt, dessen Ergebnis gerade angezeigt wird
         const wingPending = new Set(); // laufende Anfragen, damit der Minutentakt nichts doppelt startet
 
@@ -720,17 +731,21 @@
           wingWorker.postMessage({ id: ++wingRequest, target: target, now: Date.now() });
         }
 
+        const isPhone = () => window.matchMedia("(max-width: 760px), (max-height: 500px)").matches;
+        let wingZoomOff = false; // du hast für diesen Zeitpunkt rausgezoomt
+        let wingView = null; // Zeitpunkt + Zoom, für den zuletzt der Ausschnitt gesetzt wurde
+
         function showWings(res) {
           document.querySelectorAll(".wing-marker").forEach((m) => m.remove());
           const badge = document.getElementById("wingBadge");
-          const hits = res && res.hits ? res.hits : [];
-          wingShown = res ? res.target : null;
-          if (!hits.length) {
-            badge.hidden = true;
-            return;
-          }
           const container = document.querySelector(".image-container");
-          let first = null;
+          const hits = res && res.hits ? res.hits : [];
+          if ((res ? res.target : null) !== wingShown) wingZoomOff = false;
+          wingShown = res ? res.target : null;
+          const zoomed = hits.length > 0 && !wingZoomOff;
+          container.classList.toggle("wing-zoomable", hits.length > 0);
+          container.classList.toggle("wing-zoomed", zoomed); // Handy: Bild wird größer
+          const markers = [];
           hits.forEach((h) => {
             const img = document.getElementById(h.pos.tile === 9 ? "imageLeft" : "imageRight");
             if (!img || (h.pos.tile !== 9 && h.pos.tile !== 10)) return;
@@ -740,18 +755,52 @@
             m.style.left = img.offsetLeft + (h.pos.x / 1374) * img.offsetWidth + "px";
             m.style.top = img.offsetTop + (h.pos.y / 1400) * img.offsetHeight + "px";
             container.appendChild(m);
-            if (!first) first = m;
+            markers.push(m);
           });
-          // Handy: Bildausschnitt zum stärksten Treffer schieben (einmal je Bildzeitpunkt)
-          if (first && container.scrollWidth > container.clientWidth && wingScrolled !== res.target) {
-            wingScrolled = res.target;
-            const widget = document.getElementById("boardictionWidget");
-            const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
-            container.scrollTo({
-              left: first.offsetLeft - (container.clientWidth - covered) / 2,
-              top: first.offsetTop - container.clientHeight / 2,
-              behavior: "smooth",
+          const xs = markers.map((m) => m.offsetLeft);
+          const ys = markers.map((m) => m.offsetTop);
+          const view = wingShown + "|" + (zoomed && markers.length > 0);
+
+          if (isPhone()) {
+            container.style.transform = container.style.transformOrigin = container.style.clipPath = "";
+            // Ausschnitt zu den Treffern schieben, wenn Zeitpunkt oder Zoom wechselt
+            if (markers.length && wingView !== view) {
+              const widget = document.getElementById("boardictionWidget");
+              const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
+              container.scrollLeft = (Math.min(...xs) + Math.max(...xs)) / 2 - (container.clientWidth - covered) / 2;
+              container.scrollTop = (Math.min(...ys) + Math.max(...ys)) / 2 - container.clientHeight / 2;
+            }
+          } else if (zoomed && markers.length) {
+            // Desktop: Grundansicht ist scale(1.93) um die Mitte, sichtbar ist x 0…W und y −0,272 h…1,272 h,
+            // unten abgeschnitten von der Leiste mit Messung und Widget.
+            // Beim Zoom rücken die Treffer in die Mitte des freien Bereichs.
+            const W = container.offsetWidth, h = container.offsetHeight;
+            const y0 = container.offsetTop - window.scrollY; // obere Kante ohne Zoom, im Fenster
+            let panelTop = window.innerHeight;
+            document.querySelectorAll(".chart-container, .boardiction-widget").forEach((el) => {
+              const r = el.getBoundingClientRect();
+              if (r.height > 0 && r.top > 0) panelTop = Math.min(panelTop, r.top);
             });
+            const top = Math.max(-0.272 * h, -y0), bottom = Math.min(1.272 * h, panelTop - y0);
+            const px = (Math.min(...xs) + Math.max(...xs)) / 2, py = (Math.min(...ys) + Math.max(...ys)) / 2;
+            const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+            const S = Math.max(1.93, Math.min(5, (0.6 * W) / (bw + 1), (0.6 * (bottom - top)) / (bh + 1)));
+            const dx = W / 2 - px, dy = (top + bottom) / 2 - py;
+            // Bildschirmbereich zurück in Bildkoordinaten: q = p + (s − p − d) / S
+            const q = (sc, p, d) => p + (sc - p - d) / S;
+            const l = q(0, px, dx), r = q(W, px, dx), t = q(-0.272 * h, py, dy), b = q(1.272 * h, py, dy); // ganzer alter Bereich, die Leiste liegt ohnehin darüber
+            container.style.transformOrigin = px + "px " + py + "px";
+            container.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + S + ")";
+            container.style.clipPath = "inset(" + t + "px " + (W - r) + "px " + (h - b) + "px " + l + "px)";
+            markers.forEach((m) => (m.style.transform = "scale(" + 1.93 / S + ")")); // Kreise bleiben gleich groß
+          } else {
+            container.style.transform = container.style.transformOrigin = container.style.clipPath = "";
+          }
+          wingView = view;
+
+          if (!hits.length) {
+            badge.hidden = true;
+            return;
           }
           const t = new Date(res.target);
           const time = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
@@ -764,6 +813,13 @@
 
         document.getElementById("wingBadgeButton").addEventListener("click", function () {
           document.getElementById("wingBadge").classList.toggle("toggled");
+        });
+
+        // Tippen aufs Bild zoomt raus bzw. wieder rein
+        document.querySelector(".image-container").addEventListener("click", function () {
+          if (!this.classList.contains("wing-zoomable") || !wingResults.has(wingShown)) return;
+          wingZoomOff = !wingZoomOff;
+          showWings(wingResults.get(wingShown));
         });
 
         // Kreise sitzen in Pixeln; nach Größenänderung neu setzen
