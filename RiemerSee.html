@@ -135,6 +135,23 @@
         cursor: zoom-out;
       }
 
+      /* Seestreifen in voller Auflösung, nachgeschärft – nur beim Zoom auf Treffer, Ränder weich auslaufend */
+      .wing-sharp {
+        position: absolute;
+        display: none;
+        pointer-events: none;
+        -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent),
+          linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
+        -webkit-mask-composite: source-in;
+        mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent),
+          linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
+        mask-composite: intersect;
+      }
+
+      .image-container.wing-zoomed .wing-sharp {
+        display: block;
+      }
+
       .image-container.wing-zoomable:not(.wing-zoomed) {
         cursor: zoom-in;
       }
@@ -784,6 +801,22 @@
           const zoomed = hits.length > 0 && !wingZoomOff;
           container.classList.toggle("wing-zoomable", hits.length > 0);
           container.classList.toggle("wing-zoomed", zoomed); // Handy: Bild wird größer
+          document.querySelectorAll(".wing-sharp").forEach((c) => c.remove());
+          const imgL = document.getElementById("imageLeft");
+          if (res && res.sharp && hits.length && imgL.offsetWidth) {
+            // Lage im angezeigten Bild: voll → h2800 (× 16488/24160, + 3 px Versatz), dann auf die Bildgröße
+            const sx = imgL.offsetWidth / 1374, sy = imgL.offsetHeight / 1400;
+            const cv = document.createElement("canvas");
+            cv.className = "wing-sharp";
+            cv.width = res.sharp.w;
+            cv.height = res.sharp.h;
+            cv.getContext("2d").drawImage(res.sharp.bmp, 0, 0);
+            cv.style.left = imgL.offsetLeft + ((res.sharp.x * 16488) / 24160 + 3 - 9 * 1374) * sx + "px";
+            cv.style.top = imgL.offsetTop + ((res.sharp.y * 2800) / 4100) * sy + "px";
+            cv.style.width = ((res.sharp.w * 16488) / 24160) * sx + "px";
+            cv.style.height = ((res.sharp.h * 2800) / 4100) * sy + "px";
+            container.appendChild(cv);
+          }
           const markers = [];
           hits.forEach((h) => {
             const img = document.getElementById(h.pos.tile === 9 ? "imageLeft" : "imageRight");

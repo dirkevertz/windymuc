@@ -385,6 +385,27 @@ function zoom(f, cx, cy) {
   return { w, h, data: out };
 }
 
+// Ganzer Seestreifen in voller Auflösung, nachgeschärft – die Seite legt ihn beim Zoom über das Bild
+function sharpRegion(f) {
+  const W = REGION.w, Hh = REGION.h;
+  const img = new ImageData(W, Hh);
+  const out = img.data;
+  const ch = [f.R, f.G, f.B];
+  for (let y = 0; y < Hh; y++)
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const l = x > 0 ? i - 1 : i, r = x < W - 1 ? i + 1 : i, u = y > 0 ? i - W : i, d = y < Hh - 1 ? i + W : i;
+      for (let c = 0; c < 3; c++) {
+        const a = ch[c];
+        out[i * 4 + c] = a[i] + 1.2 * (a[i] - (a[l] + a[r] + a[u] + a[d]) / 4);
+      }
+      out[i * 4 + 3] = 255;
+    }
+  const canvas = new OffscreenCanvas(W, Hh);
+  canvas.getContext("2d").putImageData(img, 0, 0);
+  return canvas.transferToImageBitmap();
+}
+
 let refPromise = null;
 function loadRef() {
   if (!refPromise)
@@ -478,7 +499,9 @@ async function run(id, targetMs, nowMs) {
     delete m.box;
   }
   // ohne alle späteren Bilder ist die Prüfung schwächer – das Ergebnis nicht dauerhaft merken
-  return { status: unreliable ? "unclear" : "ok", hits: merged, partial: after.length < K };
+  // nur bei Treffern: dann zoomt die Seite und braucht den scharfen Streifen
+  const sharp = merged.length ? { bmp: sharpRegion(cur.f), x: COL0 * TILE_W + REGION.x0, y: REGION.y0, w: REGION.w, h: REGION.h } : null;
+  return { status: unreliable ? "unclear" : "ok", hits: merged, sharp, partial: after.length < K };
 }
 
 self.onmessage = async (e) => {
@@ -490,5 +513,5 @@ self.onmessage = async (e) => {
   } catch (err) {
     res = { status: "error", message: String(err) };
   }
-  self.postMessage({ id, target, ...res });
+  self.postMessage({ id, target, ...res }, res.sharp ? [res.sharp.bmp] : []);
 };
