@@ -109,6 +109,7 @@
         .boardiction-widget {
           max-width: 100%;
         }
+
       }
 
       .image-container {
@@ -128,6 +129,63 @@
         height: auto; /* Behält das Seitenverhältnis bei */
       }
 
+      .image-container {
+        position: relative; /* Bezug für die Wingfoiler-Kreise */
+        font-size: 0; /* kein Leerzeichen zwischen den Bildern, sonst passen 2 × 50 % nicht in eine Zeile */
+      }
+
+      /* Wingfoiler-Erkennung: Kreis im Bild und Schild oben rechts */
+      .wing-marker {
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        margin: -9px 0 0 -9px; /* Mitte auf den Treffer */
+        border: 2px solid #ff1744;
+        border-radius: 50%;
+        box-sizing: border-box;
+        pointer-events: none;
+      }
+
+      .wing-badge {
+        position: fixed;
+        top: 10px;
+        right: 10px;
+        z-index: 6;
+        background-color: #d32f2f;
+        color: white;
+        font-family: sans-serif;
+        font-size: 14px;
+        font-weight: 600;
+        border-radius: 8px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+        overflow: hidden;
+      }
+
+      .wing-badge[hidden] {
+        display: none;
+      }
+
+      .wing-badge button {
+        all: unset;
+        cursor: pointer;
+        display: block;
+        padding: 6px 10px;
+      }
+
+      .wing-badge canvas {
+        display: block;
+        width: 100%;
+        min-width: 240px;
+        height: auto; /* Seitenverhältnis 80 × 50 */
+        background: white;
+        border-top: 2px solid white;
+      }
+
+      /* Antippen klappt den Ausschnitt um: am Desktop zu, am Handy auf */
+      .wing-badge.toggled canvas {
+        display: none;
+      }
+
       .timestamp-container {
         position: fixed;
         top: 10px;
@@ -138,27 +196,6 @@
         padding: 5px;
         font-family: monospace;
         display: inline-block;
-      }
-
-      /* Hinweis für Mobilgeräte */
-      .orientation-hint {
-        display: none; /* Standardmäßig ausblenden */
-        position: fixed;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        background-color: rgba(0, 0, 0, 0.7);
-        color: white;
-        padding: 10px 20px;
-        z-index: 10; /* Sicherstellen, dass der Hinweis über anderen Elementen liegt */
-        text-align: center;
-      }
-
-      /* Hinweis anzeigen, wenn die Bildschirmbreite kleiner als 600px ist */
-      @media (max-width: 600px) {
-        .orientation-hint {
-          display: block;
-        }
       }
 
       .navigation-buttons {
@@ -211,13 +248,58 @@
         padding: 10px;
         display: none; /* Standardmäßig versteckt */
       }
+      /* Handy (steht am Ende, damit es die Grundregeln oben überschreibt) */
+      @media (max-width: 760px), (max-height: 500px) {
+        /* Webcam: auf den See gezoomt, mit dem Finger verschiebbar */
+        .image-container {
+          transform: none;
+          clip-path: none;
+          height: var(--phone-image-height, 100vh);
+          overflow: auto;
+          white-space: nowrap;
+          scrollbar-width: none;
+        }
+
+        .image-container::-webkit-scrollbar {
+          display: none;
+        }
+
+        .image {
+          width: auto;
+          height: calc(var(--phone-image-height, 100vh) / 0.4); /* 40 % der Bildhöhe sichtbar */
+          vertical-align: top;
+        }
+
+        .wing-badge {
+          top: 76px; /* unter den Knöpfen */
+          font-size: 13px;
+        }
+
+        .wing-badge canvas {
+          display: none; /* deckt sonst den See zu */
+          min-width: 160px;
+        }
+
+        .wing-badge.toggled canvas {
+          display: block;
+        }
+      }
+
+      /* Handy hochkant: Webcam oben, Vorhersage darunter über die volle Breite */
+      @media (max-width: 760px) and (orientation: portrait) {
+        :root {
+          --phone-image-height: calc(100vh - var(--widget-height));
+        }
+
+        .boardiction-widget {
+          width: 100%;
+          border-left: 0;
+        }
+      }
     </style>
   </head>
 
   <body>
-    <div class="orientation-hint" id="orientation-hint">
-      Bitte drehen Sie Ihr Gerät für eine optimale Darstellung.
-    </div>
     <div>
       <div class="container">
         <div class="image-container">
@@ -245,6 +327,10 @@
           </select>
         </div>
         <div id="calendar"></div>
+        <div class="wing-badge" id="wingBadge" hidden>
+          <button type="button" id="wingBadgeButton" title="Ausschnitt ein/aus"></button>
+          <canvas id="wingZoom" width="80" height="50" aria-label="Vergrößerter Ausschnitt um den Wingfoiler"></canvas>
+        </div>
         <div class="boardiction-widget" id="boardictionWidget">
           <iframe src="https://boardiction.com/widget/riemer-see?lang=de&amp;skin=light&amp;details=wind&amp;unit=kmh&amp;site=dirkevertz.github.io" width="360" height="400" loading="lazy" referrerpolicy="strict-origin" title="Windvorhersage Riemer See – Boardiction"></iframe>
         </div>
@@ -255,27 +341,10 @@
       </div>
 
       <script>
-        function checkOrientation() {
-          // Nur auf Touch-Geräten; am Desktop entscheidet die CSS-Regel
-          if (!window.matchMedia("(pointer: coarse)").matches) return;
-          if (window.innerWidth < window.innerHeight) {
-            // Gerät ist im Hochformat
-            document.getElementById("orientation-hint").style.display = "block";
-          } else {
-            // Gerät ist im Querformat
-            document.getElementById("orientation-hint").style.display = "none";
-          }
-        }
-
         const timestampElement = document.getElementById("timestamp");
         timestampElement.addEventListener("click", function () {
           showData(null);
         });
-
-        // Hinweis beim Laden der Seite und bei Änderung der Ausrichtung überprüfen
-        window.addEventListener("load", checkOrientation);
-        window.addEventListener("orientationchange", checkOrientation);
-        window.addEventListener("resize", checkOrientation); // iOS meldet die neue Größe erst danach
 
         // Einheit für Messung und Widget; die Wahl merkt sich der Browser
         const UNITS = {
@@ -400,22 +469,31 @@
               replaceImage("imageLeft", finalUrlLeft);
               replaceImage("imageRight", finalUrlRight);
               updateTimestamp();
+              detectWings(timestamp);
             });
           });
         }
 
+        // Bild am Platz tauschen: Reihenfolge und Scrollposition (Handy) bleiben erhalten
         function replaceImage(imageId, imageUrl) {
-          var parentNode = document.getElementById(imageId).parentNode;
-          var oldImage = document.getElementById(imageId);
-          if (oldImage) {
-            oldImage.parentNode.removeChild(oldImage);
-          }
-          var newImage = document.createElement("img");
-          newImage.src = imageUrl;
-          newImage.classList.add("image");
-          newImage.id = imageId;
-          parentNode.appendChild(newImage);
+          document.getElementById(imageId).src = imageUrl;
         }
+
+        // Handy: beim ersten Bild den See in die Mitte schieben
+        // (er liegt rechts im linken Bild, links vom Mast)
+        let lakeCentered = false;
+        document.getElementById("imageLeft").addEventListener("load", function () {
+          const container = document.querySelector(".image-container");
+          if (lakeCentered || container.scrollWidth <= container.clientWidth) return;
+          lakeCentered = true;
+          const img = this;
+          const widget = document.getElementById("boardictionWidget");
+          // im Querformat liegt das Widget rechts über dem Bild
+          const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
+          const visible = container.clientWidth - covered;
+          container.scrollLeft = img.offsetLeft + img.offsetWidth * 0.88 - visible / 2;
+          container.scrollTop = img.offsetTop + img.offsetHeight * 0.5 - container.clientHeight / 2;
+        });
 
         function updateTimestamp() {
           let dateString =
@@ -551,6 +629,82 @@
           showData(selectedDateTime);
           calendar.style.display = "none"; // Kalender wieder verstecken
         }
+
+        // Wingfoiler-Erkennung: läuft nach dem Laden im Hintergrund (Web Worker),
+        // lädt dafür ~50 Bildkacheln (~8 MB) und merkt sich das Ergebnis je Zeitpunkt.
+        const wingResults = new Map(); // Zeit (ms) → Ergebnis des Workers
+        let wingWorker = null;
+        let wingRequest = 0;
+        let wingShown = null; // Zeitpunkt, dessen Ergebnis gerade angezeigt wird
+        const wingPending = new Set(); // laufende Anfragen, damit der Minutentakt nichts doppelt startet
+
+        function wingSupported() {
+          if (!window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return false;
+          const c = navigator.connection;
+          return !(c && c.saveData); // Datensparmodus: nichts nachladen
+        }
+
+        function detectWings(date) {
+          const target = date.getTime();
+          if (wingShown !== target) showWings(null);
+          if (!wingSupported()) return;
+          if (wingResults.has(target)) {
+            showWings(wingResults.get(target));
+            return;
+          }
+          if (wingPending.has(target)) return;
+          if (!wingWorker) {
+            wingWorker = new Worker("wingfoil-worker.js");
+            wingWorker.onmessage = function (e) {
+              const res = e.data;
+              wingPending.delete(res.target);
+              // "noimage"/"few" können sich ändern, wenn neue Bilder kommen – nicht merken
+              if (res.status === "ok" || res.status === "unclear" || res.status === "dark") wingResults.set(res.target, res);
+              else console.log("Wingfoiler-Erkennung fehlgeschlagen", res.message);
+              if (res.target === timestamp.getTime()) showWings(res);
+            };
+          }
+          wingPending.add(target);
+          wingWorker.postMessage({ id: ++wingRequest, target: target, now: Date.now() });
+        }
+
+        function showWings(res) {
+          document.querySelectorAll(".wing-marker").forEach((m) => m.remove());
+          const badge = document.getElementById("wingBadge");
+          const hits = res && res.hits ? res.hits : [];
+          wingShown = res ? res.target : null;
+          if (!hits.length) {
+            badge.hidden = true;
+            return;
+          }
+          const container = document.querySelector(".image-container");
+          hits.forEach((h) => {
+            const img = document.getElementById(h.pos.tile === 9 ? "imageLeft" : "imageRight");
+            if (!img || (h.pos.tile !== 9 && h.pos.tile !== 10)) return;
+            const m = document.createElement("div");
+            m.className = "wing-marker";
+            // Anteil im Bild (1374 × 1400 px), damit es bei jeder Fenstergröße passt
+            m.style.left = img.offsetLeft + (h.pos.x / 1374) * img.offsetWidth + "px";
+            m.style.top = img.offsetTop + (h.pos.y / 1400) * img.offsetHeight + "px";
+            container.appendChild(m);
+          });
+          const t = new Date(res.target);
+          const time = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
+          document.getElementById("wingBadgeButton").textContent =
+            (hits.length > 1 ? hits.length + " Wingfoiler" : "Wingfoiler") + " gesichtet · " + time;
+          const z = hits[0].zoom;
+          document.getElementById("wingZoom").getContext("2d").putImageData(new ImageData(z.data, z.w, z.h), 0, 0);
+          badge.hidden = false;
+        }
+
+        document.getElementById("wingBadgeButton").addEventListener("click", function () {
+          document.getElementById("wingBadge").classList.toggle("toggled");
+        });
+
+        // Kreise sitzen in Pixeln; nach Größenänderung neu setzen
+        window.addEventListener("resize", function () {
+          if (wingShown !== null && wingResults.has(wingShown)) showWings(wingResults.get(wingShown));
+        });
 
         let timestamp = new Date();
         let auto = true;
