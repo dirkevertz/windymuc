@@ -385,8 +385,8 @@ function zoom(f, cx, cy) {
   return { w, h, data: out };
 }
 
-// Ganzer Seestreifen in voller Auflösung, nachgeschärft – die Seite legt ihn beim Zoom über das Bild
-function sharpRegion(f) {
+// Ganzer Seestreifen in voller Auflösung, bei Tageslicht nachgeschärft – die Seite legt ihn über das Bild
+function sharpRegion(f, amount) {
   const W = REGION.w, Hh = REGION.h;
   const img = new ImageData(W, Hh);
   const out = img.data;
@@ -397,7 +397,7 @@ function sharpRegion(f) {
       const l = x > 0 ? i - 1 : i, r = x < W - 1 ? i + 1 : i, u = y > 0 ? i - W : i, d = y < Hh - 1 ? i + W : i;
       for (let c = 0; c < 3; c++) {
         const a = ch[c];
-        out[i * 4 + c] = a[i] + 1.2 * (a[i] - (a[l] + a[r] + a[u] + a[d]) / 4);
+        out[i * 4 + c] = amount ? a[i] + amount * (a[i] - (a[l] + a[r] + a[u] + a[d]) / 4) : a[i];
       }
       out[i * 4 + 3] = 255;
     }
@@ -499,8 +499,9 @@ async function run(id, targetMs, nowMs) {
     delete m.box;
   }
   // ohne alle späteren Bilder ist die Prüfung schwächer – das Ergebnis nicht dauerhaft merken
-  // nur bei Treffern: dann zoomt die Seite und braucht den scharfen Streifen
-  const sharp = merged.length ? { bmp: sharpRegion(cur.f), x: COL0 * TILE_W + REGION.x0, y: REGION.y0, w: REGION.w, h: REGION.h } : null;
+  // Seestreifen immer mitschicken; nachschärfen nur bei Tageslicht, in der Dämmerung verstärkt es nur das Rauschen
+  const amount = sunElevation(target, 48.13, 11.69) >= 5 ? 1.2 : 0;
+  const sharp = { bmp: sharpRegion(cur.f, amount), x: COL0 * TILE_W + REGION.x0, y: REGION.y0, w: REGION.w, h: REGION.h };
   return { status: unreliable ? "unclear" : "ok", hits: merged, sharp, partial: after.length < K };
 }
 
