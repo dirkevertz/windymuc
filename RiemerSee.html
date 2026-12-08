@@ -445,6 +445,11 @@
           if (auto == true) timestamp = new Date();
           let minutes = Math.floor(timestamp.getMinutes() / 10) * 10; // auf 10er Minuten gehen
           timestamp.setMinutes(minutes, 0, 0);
+          // Erkennung für einen anderen Zeitpunkt läuft noch: abbrechen, sonst wartet das normale Bild auf ihre Downloads
+          if (wingWorker && wingPending.size && !wingPending.has(timestamp.getTime())) {
+            wingWorker.postMessage({ cancel: true });
+            wingPending.clear();
+          }
           let urlLeft = createImageUrl(timestamp, 9);
           let urlRight = createImageUrl(timestamp, 10);
           loadImages(urlLeft, urlRight);
@@ -479,6 +484,7 @@
           const gen = ++loadGen;
           let imgLeft = new Image();
           let imgRight = new Image();
+          imgLeft.fetchPriority = imgRight.fetchPriority = "high"; // vor den Kacheln der Erkennung
 
           // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
           const MAX_FALLBACKS = 18;

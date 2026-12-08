@@ -43,7 +43,7 @@ const PARTS = [
 const REF_URL = "wingfoil-ref.bin.gz";
 
 const Z_PIXEL = 4; // Pixel gilt als auffällig
-const Z_BLOB = 6.2; // mittlere Auffälligkeit eines Treffers
+const Z_BLOB = 5.9; // mittlere Stärke eines Flecks (hell oder dunkel); 6.2 übersah 16.11. 14:30 (6,0)
 const UNRELIABLE = 0.02; // mehr als 2 % auffällige Seepixel → Bild unklar
 const K = 4; // Nachbarbilder je Seite
 
@@ -60,9 +60,12 @@ function tileUrl(date, col, row) {
   );
 }
 
+// Wechselt die Seite den Zeitpunkt, bricht sie laufende Downloads ab, damit das normale Bild nicht dahinter wartet
+let fetchCtl = new AbortController();
+
 async function loadTile(url) {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: fetchCtl.signal, priority: "low" });
     if (!res.ok) return null;
     return await createImageBitmap(await res.blob());
   } catch (e) {
@@ -294,15 +297,17 @@ function detect(part, mask, cur, nbs) {
   const seen = new Uint8Array(n);
   const hits = [];
   const cand = [];
+  // hell (sg = 1) und dunkel (sg = −1): Wings gibt es in allen Farben, auf hellem Wasser auch dunkler als die Umgebung
+  for (const sg of [1, -1])
   for (let i = 0; i < n; i++) {
-    if (!mask[i] || z[i] <= Z_PIXEL || seen[i]) continue;
+    if (!mask[i] || sg * z[i] <= Z_PIXEL || seen[i]) continue;
     const stack = [i];
     seen[i] = 1;
     let cnt = 0, sx = 0, sy = 0, x0 = 1e9, x1 = 0, y0 = 1e9, y1 = 0, zs = 0, rs = 0, gs = 0, bs = 0;
     while (stack.length) {
       const j = stack.pop();
       cnt++;
-      zs += z[j];
+      zs += sg * z[j];
       rs += cur.R[j];
       gs += cur.G[j];
       bs += cur.B[j];
@@ -316,7 +321,7 @@ function detect(part, mask, cur, nbs) {
       if (jy > y1) y1 = jy;
       for (const o of [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) {
         const q = j + o;
-        if (q >= 0 && q < n && mask[q] && z[q] > Z_PIXEL && !seen[q]) {
+        if (q >= 0 && q < n && mask[q] && sg * z[q] > Z_PIXEL && !seen[q]) {
           seen[q] = 1;
           stack.push(q);
         }
@@ -331,7 +336,7 @@ function detect(part, mask, cur, nbs) {
     const r = rs / cnt, g = gs / cnt, b = bs / cnt;
     const greenish = g >= r - 5 && g > b + 12; // Wiese in der Sonne
     if (cnt >= 5 && cnt <= 200 && bw <= 22 && bh <= 26 && bh >= 2 && bw <= 3 * bh && zm >= Z_BLOB && !greenish)
-      hits.push({ x, y, z: zm, x0, y0, x1, y1 });
+      hits.push({ x, y, z: zm, x0, y0, x1, y1, dark: sg < 0 });
   }
   return { hits: unreliable ? [] : hits, cand, unreliable };
 }
@@ -477,6 +482,7 @@ async function run(id, targetMs, nowMs) {
         // Umriss des Flecks in Kachel-Koordinaten, damit der Kreis das ganze Objekt umfasst
         box: [cx + h.x0 - h.x, cy + h.y0 - h.y, cx + h.x1 - h.x, cy + h.y1 - h.y],
         z: h.z,
+        dark: h.dark,
         zoom: zoom(cur.f, cx - REGION.x0, cy - REGION.y0),
       });
     }
@@ -506,6 +512,12 @@ async function run(id, targetMs, nowMs) {
 }
 
 self.onmessage = async (e) => {
+  if (e.data.cancel) {
+    latestId = -1; // laufende Rechnung verwerfen
+    fetchCtl.abort();
+    fetchCtl = new AbortController();
+    return;
+  }
   const { id, target, now } = e.data;
   latestId = id;
   let res;
