@@ -37,7 +37,10 @@ const PARTS = [
   },
   { cx: 2434, w: 640, N: [[43, 60], [613, 37]], S: [[43, 98], [613, 79]] },
 ];
-const REF_DATE = new Date(2026, 10, 16, 14, 10);
+// Kantenbild der Referenz liegt im Repo (wingfoil-ref.bin.gz), damit die Erkennung nicht
+// davon abhängt, wie lange Panomax alte Bilder aufhebt. Erzeugt aus den Kacheln vom
+// 16.11.2026 14:10: je Seeteil |dL/dx| + |dL/dy| / 2 als Uint8, Fenster (w + 2M) × (H + 2M).
+const REF_URL = "wingfoil-ref.bin.gz";
 
 const Z_PIXEL = 4; // Pixel gilt als auffällig
 const Z_BLOB = 6.2; // mittlere Auffälligkeit eines Treffers
@@ -72,13 +75,15 @@ function loadFrame(date) {
   const key = date.getTime();
   if (!frameCache.has(key)) {
     // fehlende Bilder nicht merken: das neueste Bild kommt oft erst ein paar Minuten später
-    const p = buildFrame(date).then((f) => {
-      if (!f) frameCache.delete(key);
-      return f;
-    });
+    const p = buildFrame(date)
+      .catch(() => null)
+      .then((f) => {
+        if (!f) frameCache.delete(key);
+        return f;
+      });
     frameCache.set(key, p);
-    // ~5 MB je Bild; 14 reichen für eine Erkennung (8 davor, Ziel, 4 danach + Referenz)
-    if (frameCache.size > 14) frameCache.delete(frameCache.keys().next().value);
+    // ~5 MB je Bild; 9 braucht eine Erkennung, der Rest hilft beim Blättern
+    if (frameCache.size > 12) frameCache.delete(frameCache.keys().next().value);
   }
   return frameCache.get(key);
 }
@@ -382,76 +387,91 @@ function zoom(f, cx, cy) {
 let refPromise = null;
 function loadRef() {
   if (!refPromise)
-    refPromise = loadFrame(REF_DATE).then((f) => {
-      if (!f) {
-        refPromise = null; // beim nächsten Mal neu versuchen
-        return null;
-      }
+    refPromise = (async () => {
+      const res = await fetch(REF_URL);
+      if (!res.ok) throw new Error("Referenz fehlt: " + res.status);
+      const raw = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+      let off = 0;
       return PARTS.map((p) => {
-        const win = window2(f, p);
-        const g = grad(win.L, win.W2, win.H2);
-        return { grad: g, down: down(g, win.W2, win.H2, 4) };
+        const W2 = p.w + 2 * M;
+        const H2 = H + 2 * M;
+        const g = new Float32Array(W2 * H2);
+        for (let i = 0; i < g.length; i++) g[i] = raw[off + i] * 2;
+        off += W2 * H2;
+        return { grad: g, down: down(g, W2, H2, 4) };
       });
+    })().catch((err) => {
+      refPromise = null; // beim nächsten Mal neu versuchen
+      throw err;
     });
   return refPromise;
 }
 
 const masks = PARTS.map(lakeMask);
 
-async function run(targetMs, nowMs) {
+let latestId = 0; // nur die neueste Anfrage wird zu Ende gerechnet
+const ABORT = { status: "aborted" };
+
+async function run(id, targetMs, nowMs) {
   const target = new Date(targetMs);
   if (sunElevation(target, 48.13, 11.69) < 1) return { status: "dark" };
   const ref = await loadRef();
-  if (!ref) return { status: "error" };
-  // Zeitpunkte: Ziel ±K, Zukunft gibt es nicht – dann mehr aus der Vergangenheit
+  if (id !== latestId) return ABORT;
   const step = 10 * 60 * 1000;
-  const times = [];
-  for (let k = -2 * K; k <= K; k++) {
-    const t = targetMs + k * step;
-    if (t <= nowMs) times.push(t);
-  }
-  const frames = await Promise.all(times.map((t) => loadFrame(new Date(t))));
-  const avail = times.map((t, i) => ({ t, f: frames[i] })).filter((x) => x.f);
-  const ti = avail.findIndex((x) => x.t === targetMs);
-  if (ti < 0) return { status: "noimage" };
-  // je Seite bis zu K Nachbarn, bei fehlender Zukunft mehr aus der Vergangenheit
-  const after = avail.slice(ti + 1, ti + 1 + K);
-  const before = avail.slice(Math.max(0, ti - (2 * K - after.length)), ti);
+  const load = (t) => loadFrame(new Date(t)).then((f) => (f ? { t, f } : null));
+  // erst Ziel und bis zu K spätere Bilder, dann nur so viele frühere wie nötig
+  const later = [];
+  for (let k = 1; k <= K; k++) if (targetMs + k * step <= nowMs) later.push(targetMs + k * step);
+  const [cur, ...afterAll] = await Promise.all([load(targetMs), ...later.map(load)]);
+  if (id !== latestId) return ABORT;
+  if (!cur) return { status: "noimage" };
+  const after = afterAll.filter(Boolean);
+  const earlier = [];
+  for (let k = 1; k <= 2 * K - after.length; k++) earlier.push(targetMs - k * step);
+  const before = (await Promise.all(earlier.map(load))).filter(Boolean).reverse();
+  if (id !== latestId) return ABORT;
   if (before.length + after.length < K) return { status: "few" };
-  const seq = [...before, avail[ti], ...after];
+  const seq = [...before, cur, ...after];
   const ci = before.length;
   const result = [];
   let unreliable = false;
   PARTS.forEach((part, pi) => {
     const al = seq.map((x) => alignedPart(x.f, part, register(ref[pi], window2(x.f, part))));
     const others = (i) => al.filter((_, j) => j !== i);
-    const cur = detect(part, masks[pi], al[ci], others(ci));
-    if (cur.unreliable) unreliable = true;
-    if (!cur.hits.length) return;
+    const det = detect(part, masks[pi], al[ci], others(ci));
+    if (det.unreliable) unreliable = true;
+    if (!det.hits.length) return;
     // Was im Bild davor oder danach an derselben Stelle liegt, ist kein Wingfoiler
     const nb = [];
     for (const j of [ci - 1, ci + 1]) if (j >= 0 && j < al.length) nb.push(...detect(part, masks[pi], al[j], others(j)).cand);
-    for (const h of cur.hits) {
+    for (const h of det.hits) {
       if (nb.some((c) => Math.abs(c.x - h.x) <= 5 && Math.abs(c.y - h.y) <= 5)) continue;
       const shift = al[ci].shift;
       const cx = part.cx + h.x + shift[0]; // Kachel-Koordinaten ab Kachel 15
       const cy = CY + h.y + shift[1];
       result.push({
+        fx: cx,
+        fy: cy,
         z: h.z,
         pos: toH2800(COL0 * TILE_W + cx, cy),
-        zoom: zoom(avail[ti].f, cx - REGION.x0, cy - REGION.y0),
+        zoom: zoom(cur.f, cx - REGION.x0, cy - REGION.y0),
       });
     }
   });
   result.sort((a, b) => b.z - a.z);
-  return { status: unreliable ? "unclear" : "ok", hits: result };
+  // Segel und Brett/Fahrer können zwei Flecken ergeben: was dicht beieinander liegt, ist ein Wingfoiler
+  const merged = [];
+  for (const r of result) if (!merged.some((m) => Math.abs(m.fx - r.fx) <= 30 && Math.abs(m.fy - r.fy) <= 30)) merged.push(r);
+  // ohne alle späteren Bilder ist die Prüfung schwächer – das Ergebnis nicht dauerhaft merken
+  return { status: unreliable ? "unclear" : "ok", hits: merged, partial: after.length < K };
 }
 
 self.onmessage = async (e) => {
   const { id, target, now } = e.data;
+  latestId = id;
   let res;
   try {
-    res = await run(target, now);
+    res = await run(id, target, now);
   } catch (err) {
     res = { status: "error", message: String(err) };
   }

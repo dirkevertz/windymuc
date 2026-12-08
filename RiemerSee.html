@@ -271,7 +271,9 @@
         }
 
         .wing-badge {
-          top: 76px; /* unter den Knöpfen */
+          top: 76px; /* unter den Knöpfen, links: rechts liegt im Querformat das Widget */
+          left: 10px;
+          right: auto;
           font-size: 13px;
         }
 
@@ -289,6 +291,10 @@
       @media (max-width: 760px) and (orientation: portrait) {
         :root {
           --phone-image-height: calc(100vh - var(--widget-height));
+        }
+
+        body.widget-hidden {
+          --phone-image-height: calc(100vh - var(--panel-height)); /* stattdessen steht die Messung unten */
         }
 
         .boardiction-widget {
@@ -427,7 +433,10 @@
           updateTimestamp();
         }
 
+        let loadGen = 0; // nur der jüngste Ladevorgang darf Bilder und Zeit setzen
+
         function loadImages(urlLeft, urlRight) {
+          const gen = ++loadGen;
           let imgLeft = new Image();
           let imgRight = new Image();
 
@@ -438,10 +447,11 @@
 
           function loadImage(img, url, cam, callback) {
             img.onload = function () {
-              callback(url);
+              if (gen === loadGen) callback(url);
             };
 
             img.onerror = function () {
+              if (gen !== loadGen) return; // inzwischen anderer Zeitpunkt gewählt
               if (++fallbacks > MAX_FALLBACKS) {
                 console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
                 timestamp = requestedTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
@@ -465,7 +475,10 @@
 
           loadImage(imgLeft, urlLeft, 9, function (finalUrlLeft) {
             fallbacks = 0; // eigenes Budget für das rechte Bild
+            const leftTime = timestamp.getTime();
             loadImage(imgRight, createImageUrl(timestamp, 10), 10, function (finalUrlRight) {
+              // rechtes Bild musste weiter zurück: links dieselbe Zeit zeigen, sonst passen die Kreise nicht
+              if (timestamp.getTime() !== leftTime) finalUrlLeft = createImageUrl(timestamp, 9);
               replaceImage("imageLeft", finalUrlLeft);
               replaceImage("imageRight", finalUrlRight);
               updateTimestamp();
@@ -479,20 +492,25 @@
           document.getElementById(imageId).src = imageUrl;
         }
 
-        // Handy: beim ersten Bild den See in die Mitte schieben
+        // Handy: beim ersten Bild und nach dem Drehen den See in die Mitte schieben
         // (er liegt rechts im linken Bild, links vom Mast)
         let lakeCentered = false;
-        document.getElementById("imageLeft").addEventListener("load", function () {
+        function centerLake() {
           const container = document.querySelector(".image-container");
-          if (lakeCentered || container.scrollWidth <= container.clientWidth) return;
+          const img = document.getElementById("imageLeft");
+          if (lakeCentered || !img.naturalWidth || container.scrollWidth <= container.clientWidth) return;
           lakeCentered = true;
-          const img = this;
           const widget = document.getElementById("boardictionWidget");
           // im Querformat liegt das Widget rechts über dem Bild
           const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
           const visible = container.clientWidth - covered;
           container.scrollLeft = img.offsetLeft + img.offsetWidth * 0.88 - visible / 2;
           container.scrollTop = img.offsetTop + img.offsetHeight * 0.5 - container.clientHeight / 2;
+        }
+        document.getElementById("imageLeft").addEventListener("load", centerLake);
+        window.matchMedia("(orientation: portrait)").addEventListener("change", function () {
+          lakeCentered = false;
+          setTimeout(centerLake, 300); // Größe steht erst nach dem Drehen fest
         });
 
         function updateTimestamp() {
@@ -631,10 +649,12 @@
         }
 
         // Wingfoiler-Erkennung: läuft nach dem Laden im Hintergrund (Web Worker),
-        // lädt dafür ~50 Bildkacheln (~8 MB) und merkt sich das Ergebnis je Zeitpunkt.
+        // lädt dafür ~54 Bildkacheln (9 Zeitpunkte, ~8 MB) und merkt sich das Ergebnis je Zeitpunkt.
+        // Der Worker rechnet nur die jüngste Anfrage zu Ende; schnelles Blättern stapelt nichts.
         const wingResults = new Map(); // Zeit (ms) → Ergebnis des Workers
         let wingWorker = null;
         let wingRequest = 0;
+        let wingScrolled = null;
         let wingShown = null; // Zeitpunkt, dessen Ergebnis gerade angezeigt wird
         const wingPending = new Set(); // laufende Anfragen, damit der Minutentakt nichts doppelt startet
 
@@ -648,8 +668,10 @@
           const target = date.getTime();
           if (wingShown !== target) showWings(null);
           if (!wingSupported()) return;
-          if (wingResults.has(target)) {
-            showWings(wingResults.get(target));
+          const known = wingResults.get(target);
+          // ohne alle späteren Bilder gerechnet: nach 10 min neu rechnen, dann gibt es mehr Nachbarn
+          if (known && !(known.partial && Date.now() - known.at > 10 * 60 * 1000)) {
+            showWings(known);
             return;
           }
           if (wingPending.has(target)) return;
@@ -659,9 +681,17 @@
               const res = e.data;
               wingPending.delete(res.target);
               // "noimage"/"few" können sich ändern, wenn neue Bilder kommen – nicht merken
-              if (res.status === "ok" || res.status === "unclear" || res.status === "dark") wingResults.set(res.target, res);
+              if (res.status === "ok" || res.status === "unclear" || res.status === "dark") {
+                res.at = Date.now();
+                wingResults.set(res.target, res);
+              }
               else console.log("Wingfoiler-Erkennung fehlgeschlagen", res.message);
-              if (res.target === timestamp.getTime()) showWings(res);
+              if (res.target === timestamp.getTime() && res.status !== "aborted") showWings(res);
+            };
+            wingWorker.onerror = function (e) {
+              console.log("Wingfoiler-Erkennung abgebrochen", e.message);
+              wingPending.clear();
+              wingWorker = null; // beim nächsten Bild neu starten
             };
           }
           wingPending.add(target);
@@ -678,6 +708,7 @@
             return;
           }
           const container = document.querySelector(".image-container");
+          let first = null;
           hits.forEach((h) => {
             const img = document.getElementById(h.pos.tile === 9 ? "imageLeft" : "imageRight");
             if (!img || (h.pos.tile !== 9 && h.pos.tile !== 10)) return;
@@ -687,7 +718,19 @@
             m.style.left = img.offsetLeft + (h.pos.x / 1374) * img.offsetWidth + "px";
             m.style.top = img.offsetTop + (h.pos.y / 1400) * img.offsetHeight + "px";
             container.appendChild(m);
+            if (!first) first = m;
           });
+          // Handy: Bildausschnitt zum stärksten Treffer schieben (einmal je Bildzeitpunkt)
+          if (first && container.scrollWidth > container.clientWidth && wingScrolled !== res.target) {
+            wingScrolled = res.target;
+            const widget = document.getElementById("boardictionWidget");
+            const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
+            container.scrollTo({
+              left: first.offsetLeft - (container.clientWidth - covered) / 2,
+              top: first.offsetTop - container.clientHeight / 2,
+              behavior: "smooth",
+            });
+          }
           const t = new Date(res.target);
           const time = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
           document.getElementById("wingBadgeButton").textContent =
