@@ -331,7 +331,7 @@ function detect(part, mask, cur, nbs) {
     const r = rs / cnt, g = gs / cnt, b = bs / cnt;
     const greenish = g >= r - 5 && g > b + 12; // Wiese in der Sonne
     if (cnt >= 5 && cnt <= 200 && bw <= 22 && bh <= 26 && bh >= 2 && bw <= 3 * bh && zm >= Z_BLOB && !greenish)
-      hits.push({ x, y, z: zm });
+      hits.push({ x, y, z: zm, x0, y0, x1, y1 });
   }
   return { hits: unreliable ? [] : hits, cand, unreliable };
 }
@@ -354,7 +354,8 @@ function sunElevation(date, lat, lon) {
 
 // Position im Bild "full" → Kachel und Pixel im Bild "h2800", das die Seite zeigt
 function toH2800(fullX, fullY) {
-  const X = (fullX * H2800_W) / FULL_W;
+  // Das h2800-Bild ist gegenüber dem hochaufgelösten um 3 px nach rechts versetzt (gemessen an 3 Tagen, 8 Stellen)
+  const X = (fullX * H2800_W) / FULL_W + 3;
   const Y = (fullY * H2800_H) / FULL_H;
   const tile = Math.floor(X / H2800_TILE);
   return { tile, x: X - tile * H2800_TILE, y: Y };
@@ -382,6 +383,27 @@ function zoom(f, cx, cy) {
       out[(y * w + x) * 4 + 3] = 255;
     }
   return { w, h, data: out };
+}
+
+// Ganzer Seestreifen in voller Auflösung, nachgeschärft – die Seite legt ihn beim Zoom über das Bild
+function sharpRegion(f) {
+  const W = REGION.w, Hh = REGION.h;
+  const img = new ImageData(W, Hh);
+  const out = img.data;
+  const ch = [f.R, f.G, f.B];
+  for (let y = 0; y < Hh; y++)
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const l = x > 0 ? i - 1 : i, r = x < W - 1 ? i + 1 : i, u = y > 0 ? i - W : i, d = y < Hh - 1 ? i + W : i;
+      for (let c = 0; c < 3; c++) {
+        const a = ch[c];
+        out[i * 4 + c] = a[i] + 1.2 * (a[i] - (a[l] + a[r] + a[u] + a[d]) / 4);
+      }
+      out[i * 4 + 3] = 255;
+    }
+  const canvas = new OffscreenCanvas(W, Hh);
+  canvas.getContext("2d").putImageData(img, 0, 0);
+  return canvas.transferToImageBitmap();
 }
 
 let refPromise = null;
@@ -452,8 +474,9 @@ async function run(id, targetMs, nowMs) {
       result.push({
         fx: cx,
         fy: cy,
+        // Umriss des Flecks in Kachel-Koordinaten, damit der Kreis das ganze Objekt umfasst
+        box: [cx + h.x0 - h.x, cy + h.y0 - h.y, cx + h.x1 - h.x, cy + h.y1 - h.y],
         z: h.z,
-        pos: toH2800(COL0 * TILE_W + cx, cy),
         zoom: zoom(cur.f, cx - REGION.x0, cy - REGION.y0),
       });
     }
@@ -461,9 +484,24 @@ async function run(id, targetMs, nowMs) {
   result.sort((a, b) => b.z - a.z);
   // Segel und Brett/Fahrer können zwei Flecken ergeben: was dicht beieinander liegt, ist ein Wingfoiler
   const merged = [];
-  for (const r of result) if (!merged.some((m) => Math.abs(m.fx - r.fx) <= 30 && Math.abs(m.fy - r.fy) <= 30)) merged.push(r);
+  for (const r of result) {
+    const m = merged.find((m) => Math.abs(m.fx - r.fx) <= 30 && Math.abs(m.fy - r.fy) <= 30);
+    if (!m) merged.push(r);
+    else m.box = [Math.min(m.box[0], r.box[0]), Math.min(m.box[1], r.box[1]), Math.max(m.box[2], r.box[2]), Math.max(m.box[3], r.box[3])];
+  }
+  // Mitte und Größe des Umrisses im angezeigten Bild (h2800)
+  for (const m of merged) {
+    const [x0, y0, x1, y1] = m.box;
+    m.pos = toH2800(COL0 * TILE_W + (x0 + x1) / 2, (y0 + y1) / 2);
+    m.size = [((x1 - x0 + 1) * H2800_W) / FULL_W, ((y1 - y0 + 1) * H2800_H) / FULL_H];
+    delete m.fx;
+    delete m.fy;
+    delete m.box;
+  }
   // ohne alle späteren Bilder ist die Prüfung schwächer – das Ergebnis nicht dauerhaft merken
-  return { status: unreliable ? "unclear" : "ok", hits: merged, partial: after.length < K };
+  // nur bei Treffern: dann zoomt die Seite und braucht den scharfen Streifen
+  const sharp = merged.length ? { bmp: sharpRegion(cur.f), x: COL0 * TILE_W + REGION.x0, y: REGION.y0, w: REGION.w, h: REGION.h } : null;
+  return { status: unreliable ? "unclear" : "ok", hits: merged, sharp, partial: after.length < K };
 }
 
 self.onmessage = async (e) => {
@@ -475,5 +513,5 @@ self.onmessage = async (e) => {
   } catch (err) {
     res = { status: "error", message: String(err) };
   }
-  self.postMessage({ id, target, ...res });
+  self.postMessage({ id, target, ...res }, res.sharp ? [res.sharp.bmp] : []);
 };
