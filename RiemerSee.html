@@ -1,9 +1,16 @@
 <!DOCTYPE html>
-<html>
+<html lang="de">
   <head>
+    <meta charset="utf-8" />
     <title>Webcam Riemer See</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
+      :root {
+        --panel-height: min(400px, 50vh); /* Messung: höchstens halbe Höhe, Webcam bleibt sichtbar */
+        --widget-height: min(400px, calc(100vh - 80px)); /* Widget-Inhalt ist knapp 400 px hoch; Knöpfe oben bleiben frei */
+        --widget-width: 360px; /* Breite, für die das Widget gebaut ist */
+      }
+
       body {
         margin: 0; /* Entferne Standard-Margins */
       }
@@ -19,18 +26,65 @@
         position: fixed;
         bottom: 0; /* Chart am unteren Rand andocken */
         left: 0;
-        width: 100%;
-        height: 40%; /* Chart nimmt 1/3 der Bildhöhe ein */
+        width: calc(100% - var(--widget-width) - 1px); /* Platz für das Widget rechts */
+        height: var(--panel-height); /* gleiche Höhe wie das Widget: eine Leiste */
+        box-sizing: border-box;
+        padding: 8px 12px;
         z-index: 2;
-        /* Hintergrund transparent machen */
-        background-color: rgba(255, 255, 255, 0.8);
+        background-color: rgba(255, 255, 255, 0.94);
+        border-top: 1px solid #d0d7de;
         display: flex;
         justify-content: center;
       }
 
       .chart-container canvas {
-        width: 80%;
-        height: auto;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Boardiction-Widget: Vorhersage rechts neben der Messung */
+      .boardiction-widget {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        width: var(--widget-width);
+        height: var(--widget-height);
+        z-index: 5;
+        background-color: white;
+        border-top: 1px solid #d0d7de;
+        border-left: 1px solid #d0d7de;
+      }
+
+      .boardiction-widget iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
+      /* Widget ausgeblendet: Messung wieder über die volle Breite */
+      body.widget-hidden .boardiction-widget {
+        display: none;
+      }
+
+      body.widget-hidden .chart-container {
+        width: 100%;
+      }
+
+      /* Handy: nur Platz für eines von beiden. Standard ist die Vorhersage,
+         der Knopf zeigt stattdessen die Messung über die volle Breite. */
+      @media (max-width: 760px), (max-height: 500px) {
+        .chart-container {
+          display: none;
+        }
+
+        body.widget-hidden .chart-container {
+          display: flex;
+        }
+
+        .boardiction-widget {
+          max-width: 100%;
+        }
       }
 
       .image-container {
@@ -54,7 +108,7 @@
         position: fixed;
         top: 10px;
         left: 10px;
-        z-index: 3;
+        z-index: 6; /* über dem Widget, damit der Knopf erreichbar bleibt */
         background-color: rgba(0, 0, 0, 0.5);
         color: white;
         padding: 5px;
@@ -87,8 +141,18 @@
         position: fixed;
         top: 40px; /* Platz für den Timestamp lassen */
         left: 10px;
-        z-index: 3;
+        z-index: 6; /* über dem Widget, damit der Knopf erreichbar bleibt */
         display: flex;
+      }
+
+      .unit-select {
+        background-color: rgba(0, 0, 0, 0.5);
+        color: white;
+        border: none;
+        padding: 5px 6px;
+        margin-left: 5px;
+        font-family: monospace;
+        cursor: pointer;
       }
 
       .navigation-button {
@@ -117,7 +181,7 @@
         position: fixed;
         top: 70px; /* Unterhalb der Buttons */
         left: 10px;
-        z-index: 4; /* Über den anderen Elementen */
+        z-index: 7; /* Über den anderen Elementen */
         background-color: white;
         border: 1px solid gray;
         padding: 10px;
@@ -127,7 +191,7 @@
   </head>
 
   <body>
-    <div class="orientation-hint">
+    <div class="orientation-hint" id="orientation-hint">
       Bitte drehen Sie Ihr Gerät für eine optimale Darstellung.
     </div>
     <div>
@@ -146,8 +210,20 @@
           <button class="navigation-button" id="calendarButton">
             &#128197;
           </button>
+          <button class="navigation-button" id="windButton" title="Windvorhersage ein/aus" aria-pressed="true">
+            &#127788;
+          </button>
+          <select class="unit-select" id="unitSelect" title="Einheit für Messung und Vorhersage" aria-label="Einheit">
+            <option value="kn">kn</option>
+            <option value="kmh">km/h</option>
+            <option value="ms">m/s</option>
+            <option value="bft">Bft</option>
+          </select>
         </div>
         <div id="calendar"></div>
+        <div class="boardiction-widget" id="boardictionWidget">
+          <iframe src="https://boardiction.com/widget/riemer-see?lang=de&amp;skin=light&amp;details=wind&amp;unit=kmh&amp;site=dirkevertz.github.io" width="360" height="400" loading="lazy" referrerpolicy="strict-origin" title="Windvorhersage Riemer See – Boardiction"></iframe>
+        </div>
         <div class="chart-container">
           <canvas id="myChart"></canvas>
         </div>
@@ -155,6 +231,8 @@
 
       <script>
         function checkOrientation() {
+          // Nur auf Touch-Geräten; am Desktop entscheidet die CSS-Regel
+          if (!window.matchMedia("(pointer: coarse)").matches) return;
           if (window.innerWidth < window.innerHeight) {
             // Gerät ist im Hochformat
             document.getElementById("orientation-hint").style.display = "block";
@@ -172,6 +250,55 @@
         // Hinweis beim Laden der Seite und bei Änderung der Ausrichtung überprüfen
         window.addEventListener("load", checkOrientation);
         window.addEventListener("orientationchange", checkOrientation);
+        window.addEventListener("resize", checkOrientation); // iOS meldet die neue Größe erst danach
+
+        // Einheit für Messung und Widget; die Wahl merkt sich der Browser
+        const UNITS = {
+          kn: { label: "kn", fromMs: (v) => v * 1.943844 },
+          kmh: { label: "km/h", fromMs: (v) => v * 3.6 },
+          ms: { label: "m/s", fromMs: (v) => v },
+          bft: { label: "Bft", fromMs: (v) => Math.pow(v / 0.836, 2 / 3) }, // Beaufort-Formel, ungerundet für die Kurve
+        };
+        let unit = "kmh";
+        try {
+          const saved = localStorage.getItem("windUnit");
+          if (UNITS[saved]) unit = saved;
+        } catch (e) {} // ohne Speicher (z. B. privater Modus) bleibt km/h
+
+        function applyUnit() {
+          document.getElementById("unitSelect").value = unit;
+          const frame = document.querySelector("#boardictionWidget iframe");
+          const src = new URL(frame.src);
+          if (src.searchParams.get("unit") !== unit) {
+            src.searchParams.set("unit", unit);
+            frame.src = src.toString();
+          }
+          // Diagramm über Chart.js holen: das globale `myChart` ist vor dem Laden das <canvas id="myChart">
+          const chart = window.Chart ? Chart.getChart("myChart") : null;
+          if (chart) {
+            chart.data.datasets.forEach((ds) =>
+              ds.data.forEach((p) => (p.y = UNITS[unit].fromMs(p.ms)))
+            );
+            chart.options.scales.y.title.text = "Windgeschwindigkeit (" + UNITS[unit].label + ")";
+            chart.update();
+          }
+        }
+
+        document.getElementById("unitSelect").addEventListener("change", function (e) {
+          unit = e.target.value;
+          try {
+            localStorage.setItem("windUnit", unit);
+          } catch (err) {}
+          applyUnit();
+        });
+        applyUnit();
+
+        // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
+        const windButton = document.getElementById("windButton");
+        windButton.addEventListener("click", function () {
+          const hidden = document.body.classList.toggle("widget-hidden");
+          windButton.setAttribute("aria-pressed", String(!hidden));
+        });
 
         function createImageUrl(date, cam) {
           let dateString =
@@ -210,12 +337,24 @@
           let imgLeft = new Image();
           let imgRight = new Image();
 
+          // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
+          const MAX_FALLBACKS = 18;
+          let fallbacks = 0;
+          const requestedTimestamp = timestamp; // gewählter Zeitpunkt, für den Abbruch
+
           function loadImage(img, url, cam, callback) {
             img.onload = function () {
               callback(url);
             };
 
             img.onerror = function () {
+              if (++fallbacks > MAX_FALLBACKS) {
+                console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
+                timestamp = requestedTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
+                updateTimestamp();
+                document.getElementById("timestamp").textContent += " – kein Bild";
+                return;
+              }
               console.log(
                 "Fehler beim Laden des Bildes von " +
                   url +
@@ -231,6 +370,7 @@
           }
 
           loadImage(imgLeft, urlLeft, 9, function (finalUrlLeft) {
+            fallbacks = 0; // eigenes Budget für das rechte Bild
             loadImage(imgRight, createImageUrl(timestamp, 10), 10, function (finalUrlRight) {
               replaceImage("imageLeft", finalUrlLeft);
               replaceImage("imageRight", finalUrlRight);
@@ -298,9 +438,7 @@
         });
 
         nextButton.addEventListener("click", function () {
-          auto = false;
-          timestamp = getNextTimestamp(timestamp);
-          updateImages();
+          showData(getNextTimestamp(timestamp)); // in der Zukunft gibt es keine Bilder
         });
 
         const calendarButton = document.getElementById("calendarButton");
@@ -308,7 +446,7 @@
 
         calendarButton.addEventListener("click", function () {
           // Kalender ein- oder ausblenden
-          if (calendar.style.display === "none") {
+          if (getComputedStyle(calendar).display === "none") {
             calendar.style.display = "block";
           } else {
             calendar.style.display = "none";
@@ -325,6 +463,7 @@
         function selectDateTime() {
           const calendarInput = document.getElementById("calendarInput");
           const selectedDateTime = new Date(calendarInput.value);
+          if (isNaN(selectedDateTime.getTime())) return; // nichts gewählt
           showData(selectedDateTime);
           calendar.style.display = "none"; // Kalender wieder verstecken
         }
@@ -336,7 +475,7 @@
 
         setInterval(updateImages, 60000);
       </script>
-      <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
       <script>
         document.addEventListener("DOMContentLoaded", function () {
           const chartContainer = document.getElementById("myChart");
@@ -344,11 +483,16 @@
           fetch(
             "https://windyapp.co/apiV9.php?method=getMeteostationDataAndInfo&meteostationID=DWD_3379"
           )
-            .then((response) => response.json())
+            .then((response) => {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
             .then((data) => {
               const windAvg = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
-                y: item.wind_avg * 3.6, // m/s in km/h umrechnen
+                t: item.timestamp * 1000, // für den Klick: Bild zu diesem Zeitpunkt
+                ms: item.wind_avg, // Rohwert in m/s, applyUnit rechnet um
+                y: UNITS[unit].fromMs(item.wind_avg),
               }));
               /*
                         const windMin = data.response.data.map(item => ({
@@ -357,7 +501,9 @@
                         }));*/
               const windMax = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
-                y: item.wind_max * 3.6, // m/s in km/h umrechnen
+                t: item.timestamp * 1000,
+                ms: item.wind_max,
+                y: UNITS[unit].fromMs(item.wind_max),
               }));
 
               myChart = new Chart(chartContainer, {
@@ -396,7 +542,7 @@
                     y: {
                       title: {
                         display: true,
-                        text: "Windgeschwindigkeit (km/h)", // Achsenbeschriftung anpassen
+                        text: "Windgeschwindigkeit (" + UNITS[unit].label + ")",
                       },
                     },
                   },
@@ -413,37 +559,22 @@
                 );
                 if (activePoints.length) {
                   const firstPoint = activePoints[0];
-                  const label = myChart.data.labels[firstPoint.index];
-                  const value =
+                  const point =
                     myChart.data.datasets[firstPoint.datasetIndex].data[
                       firstPoint.index
                     ];
-                  //alert(`Label: ${label}, Wert: ${value}`);
-                  // Hier wird die Funktion aufgerufen, die Datum und Uhrzeit verarbeitet
-                  // Hier wird die Funktion aufgerufen, die Datum und Uhrzeit verarbeitet
-                  const regex =
-                    /(\d{2})[\/\.](\d{2})[\/\.](\d{4}), (\d{2}):(\d{2}):(\d{2})/;
-                  const match = label.match(regex);
-
-                  if (match) {
-                    const [, day, month, year, hours, minutes, seconds] = match;
-                    const date = new Date(
-                      year,
-                      month - 1,
-                      day,
-                      hours,
-                      minutes,
-                      seconds
-                    );
-                    showData(date);
-                  }
+                  showData(new Date(point.t));
                 }
               };
+            })
+            .catch((error) => {
+              console.log("Winddaten nicht geladen: " + error);
+              chartContainer.parentNode.textContent = "Winddaten gerade nicht verfügbar.";
             });
         });
         // Funktion zum Anzeigen der Daten
         function showData(date) {
-          //alert(date);
+          if (date != null && date > new Date()) date = null; // Zukunft → aktuelles Bild
           if (date != null) {
             timestamp = date;
             auto = false;
