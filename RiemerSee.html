@@ -141,10 +141,7 @@
 
       .wing-marker {
         position: absolute;
-        width: 18px;
-        height: 18px;
-        margin: -9px 0 0 -9px; /* Mitte auf den Treffer */
-        border: 2px solid #ff1744;
+        border: 3px solid #ff1744; /* Größe setzt das Script passend zum Objekt */
         border-radius: 50%;
         box-sizing: border-box;
         pointer-events: none;
@@ -754,9 +751,18 @@
             // Anteil im Bild (1374 × 1400 px), damit es bei jeder Fenstergröße passt
             m.style.left = img.offsetLeft + (h.pos.x / 1374) * img.offsetWidth + "px";
             m.style.top = img.offsetTop + (h.pos.y / 1400) * img.offsetHeight + "px";
+            m.objSize = Math.hypot(...(h.size || [10, 10])) * (img.offsetWidth / 1374); // Objekt-Diagonale im Bild
             container.appendChild(m);
             markers.push(m);
           });
+          // Kreis so groß, dass er das Objekt mit Rand umfasst; scale = aktuelle Vergrößerung des Bildes
+          const sizeMarkers = (scale) =>
+            markers.forEach((m) => {
+              const d = Math.max(24, m.objSize * scale * 1.6 + 14); // Durchmesser auf dem Bildschirm
+              m.style.width = m.style.height = d + "px";
+              m.style.margin = -d / 2 + "px 0 0 " + -d / 2 + "px";
+              m.style.transform = "scale(" + 1 / scale + ")";
+            });
           const xs = markers.map((m) => m.offsetLeft);
           const ys = markers.map((m) => m.offsetTop);
           const view = wingShown + "|" + (zoomed && markers.length > 0);
@@ -770,6 +776,7 @@
               container.scrollLeft = (Math.min(...xs) + Math.max(...xs)) / 2 - (container.clientWidth - covered) / 2;
               container.scrollTop = (Math.min(...ys) + Math.max(...ys)) / 2 - container.clientHeight / 2;
             }
+            sizeMarkers(1);
           } else if (zoomed && markers.length) {
             // Desktop: Grundansicht ist scale(1.93) um die Mitte, sichtbar ist x 0…W und y −0,272 h…1,272 h,
             // unten abgeschnitten von der Leiste mit Messung und Widget.
@@ -792,9 +799,10 @@
             container.style.transformOrigin = px + "px " + py + "px";
             container.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + S + ")";
             container.style.clipPath = "inset(" + t + "px " + (W - r) + "px " + (h - b) + "px " + l + "px)";
-            markers.forEach((m) => (m.style.transform = "scale(" + 1.93 / S + ")")); // Kreise bleiben gleich groß
+            sizeMarkers(S);
           } else {
             container.style.transform = container.style.transformOrigin = container.style.clipPath = "";
+            sizeMarkers(1.93); // Grundansicht: scale(1.93)
           }
           wingView = view;
 

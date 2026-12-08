@@ -331,7 +331,7 @@ function detect(part, mask, cur, nbs) {
     const r = rs / cnt, g = gs / cnt, b = bs / cnt;
     const greenish = g >= r - 5 && g > b + 12; // Wiese in der Sonne
     if (cnt >= 5 && cnt <= 200 && bw <= 22 && bh <= 26 && bh >= 2 && bw <= 3 * bh && zm >= Z_BLOB && !greenish)
-      hits.push({ x, y, z: zm });
+      hits.push({ x, y, z: zm, x0, y0, x1, y1 });
   }
   return { hits: unreliable ? [] : hits, cand, unreliable };
 }
@@ -452,8 +452,9 @@ async function run(id, targetMs, nowMs) {
       result.push({
         fx: cx,
         fy: cy,
+        // Umriss des Flecks in Kachel-Koordinaten, damit der Kreis das ganze Objekt umfasst
+        box: [cx + h.x0 - h.x, cy + h.y0 - h.y, cx + h.x1 - h.x, cy + h.y1 - h.y],
         z: h.z,
-        pos: toH2800(COL0 * TILE_W + cx, cy),
         zoom: zoom(cur.f, cx - REGION.x0, cy - REGION.y0),
       });
     }
@@ -461,7 +462,20 @@ async function run(id, targetMs, nowMs) {
   result.sort((a, b) => b.z - a.z);
   // Segel und Brett/Fahrer können zwei Flecken ergeben: was dicht beieinander liegt, ist ein Wingfoiler
   const merged = [];
-  for (const r of result) if (!merged.some((m) => Math.abs(m.fx - r.fx) <= 30 && Math.abs(m.fy - r.fy) <= 30)) merged.push(r);
+  for (const r of result) {
+    const m = merged.find((m) => Math.abs(m.fx - r.fx) <= 30 && Math.abs(m.fy - r.fy) <= 30);
+    if (!m) merged.push(r);
+    else m.box = [Math.min(m.box[0], r.box[0]), Math.min(m.box[1], r.box[1]), Math.max(m.box[2], r.box[2]), Math.max(m.box[3], r.box[3])];
+  }
+  // Mitte und Größe des Umrisses im angezeigten Bild (h2800)
+  for (const m of merged) {
+    const [x0, y0, x1, y1] = m.box;
+    m.pos = toH2800(COL0 * TILE_W + (x0 + x1) / 2, (y0 + y1) / 2);
+    m.size = [((x1 - x0 + 1) * H2800_W) / FULL_W, ((y1 - y0 + 1) * H2800_H) / FULL_H];
+    delete m.fx;
+    delete m.fy;
+    delete m.box;
+  }
   // ohne alle späteren Bilder ist die Prüfung schwächer – das Ergebnis nicht dauerhaft merken
   return { status: unreliable ? "unclear" : "ok", hits: merged, partial: after.length < K };
 }
