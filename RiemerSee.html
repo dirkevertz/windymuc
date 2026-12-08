@@ -135,10 +135,9 @@
         cursor: zoom-out;
       }
 
-      /* Seestreifen in voller Auflösung, nachgeschärft – nur beim Zoom auf Treffer, Ränder weich auslaufend */
+      /* Seestreifen in voller Auflösung (bei Tageslicht nachgeschärft), Ränder weich auslaufend */
       .wing-sharp {
         position: absolute;
-        display: none;
         pointer-events: none;
         -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent),
           linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
@@ -148,9 +147,6 @@
         mask-composite: intersect;
       }
 
-      .image-container.wing-zoomed .wing-sharp {
-        display: block;
-      }
 
       .image-container.wing-zoomable:not(.wing-zoomed) {
         cursor: zoom-in;
@@ -742,6 +738,12 @@
               if (res.status === "ok" || res.status === "unclear" || res.status === "dark") {
                 res.at = Date.now();
                 wingResults.set(res.target, res);
+                // jeder Eintrag hält einen Seestreifen (~3 MB) – nur die letzten 30 behalten
+                if (wingResults.size > 30) {
+                  const [oldKey, old] = wingResults.entries().next().value;
+                  if (old.sharp) old.sharp.bmp.close();
+                  wingResults.delete(oldKey);
+                }
               }
               else console.log("Wingfoiler-Erkennung fehlgeschlagen", res.message);
               if (res.target === timestamp.getTime() && res.status !== "aborted") showWings(res);
@@ -803,7 +805,7 @@
           container.classList.toggle("wing-zoomed", zoomed); // Handy: Bild wird größer
           document.querySelectorAll(".wing-sharp").forEach((c) => c.remove());
           const imgL = document.getElementById("imageLeft");
-          if (res && res.sharp && hits.length && imgL.offsetWidth) {
+          if (res && res.sharp && imgL.offsetWidth) {
             // Lage im angezeigten Bild: voll → h2800 (× 16488/24160, + 3 px Versatz), dann auf die Bildgröße
             const sx = imgL.offsetWidth / 1374, sy = imgL.offsetHeight / 1400;
             const cv = document.createElement("canvas");
