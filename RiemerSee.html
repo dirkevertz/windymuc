@@ -145,6 +145,16 @@
         display: flex;
       }
 
+      .unit-select {
+        background-color: rgba(0, 0, 0, 0.5);
+        color: white;
+        border: none;
+        padding: 5px 6px;
+        margin-left: 5px;
+        font-family: monospace;
+        cursor: pointer;
+      }
+
       .navigation-button {
         background-color: rgba(0, 0, 0, 0.5);
         color: white;
@@ -203,6 +213,12 @@
           <button class="navigation-button" id="windButton" title="Windvorhersage ein/aus" aria-pressed="true">
             &#127788;
           </button>
+          <select class="unit-select" id="unitSelect" title="Einheit für Messung und Vorhersage" aria-label="Einheit">
+            <option value="kn">kn</option>
+            <option value="kmh">km/h</option>
+            <option value="ms">m/s</option>
+            <option value="bft">Bft</option>
+          </select>
         </div>
         <div id="calendar"></div>
         <div class="boardiction-widget" id="boardictionWidget">
@@ -235,6 +251,47 @@
         window.addEventListener("load", checkOrientation);
         window.addEventListener("orientationchange", checkOrientation);
         window.addEventListener("resize", checkOrientation); // iOS meldet die neue Größe erst danach
+
+        // Einheit für Messung und Widget; die Wahl merkt sich der Browser
+        const UNITS = {
+          kn: { label: "kn", fromMs: (v) => v * 1.943844 },
+          kmh: { label: "km/h", fromMs: (v) => v * 3.6 },
+          ms: { label: "m/s", fromMs: (v) => v },
+          bft: { label: "Bft", fromMs: (v) => Math.pow(v / 0.836, 2 / 3) }, // Beaufort-Formel, ungerundet für die Kurve
+        };
+        let unit = "kmh";
+        try {
+          const saved = localStorage.getItem("windUnit");
+          if (UNITS[saved]) unit = saved;
+        } catch (e) {} // ohne Speicher (z. B. privater Modus) bleibt km/h
+
+        function applyUnit() {
+          document.getElementById("unitSelect").value = unit;
+          const frame = document.querySelector("#boardictionWidget iframe");
+          const src = new URL(frame.src);
+          if (src.searchParams.get("unit") !== unit) {
+            src.searchParams.set("unit", unit);
+            frame.src = src.toString();
+          }
+          // Diagramm über Chart.js holen: das globale `myChart` ist vor dem Laden das <canvas id="myChart">
+          const chart = window.Chart ? Chart.getChart("myChart") : null;
+          if (chart) {
+            chart.data.datasets.forEach((ds) =>
+              ds.data.forEach((p) => (p.y = UNITS[unit].fromMs(p.ms)))
+            );
+            chart.options.scales.y.title.text = "Windgeschwindigkeit (" + UNITS[unit].label + ")";
+            chart.update();
+          }
+        }
+
+        document.getElementById("unitSelect").addEventListener("change", function (e) {
+          unit = e.target.value;
+          try {
+            localStorage.setItem("windUnit", unit);
+          } catch (err) {}
+          applyUnit();
+        });
+        applyUnit();
 
         // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
         const windButton = document.getElementById("windButton");
@@ -434,7 +491,8 @@
               const windAvg = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
                 t: item.timestamp * 1000, // für den Klick: Bild zu diesem Zeitpunkt
-                y: item.wind_avg * 3.6, // m/s in km/h umrechnen
+                ms: item.wind_avg, // Rohwert in m/s, applyUnit rechnet um
+                y: UNITS[unit].fromMs(item.wind_avg),
               }));
               /*
                         const windMin = data.response.data.map(item => ({
@@ -444,7 +502,8 @@
               const windMax = data.response.data.map((item) => ({
                 x: new Date(item.timestamp * 1000).toLocaleString(),
                 t: item.timestamp * 1000,
-                y: item.wind_max * 3.6, // m/s in km/h umrechnen
+                ms: item.wind_max,
+                y: UNITS[unit].fromMs(item.wind_max),
               }));
 
               myChart = new Chart(chartContainer, {
@@ -483,7 +542,7 @@
                     y: {
                       title: {
                         display: true,
-                        text: "Windgeschwindigkeit (km/h)", // Achsenbeschriftung anpassen
+                        text: "Windgeschwindigkeit (" + UNITS[unit].label + ")",
                       },
                     },
                   },
