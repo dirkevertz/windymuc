@@ -230,6 +230,7 @@
         // Hinweis beim Laden der Seite und bei Änderung der Ausrichtung überprüfen
         window.addEventListener("load", checkOrientation);
         window.addEventListener("orientationchange", checkOrientation);
+        window.addEventListener("resize", checkOrientation); // iOS meldet die neue Größe erst danach
 
         // Widget ein-/ausblenden; ausgeblendet nimmt die Messung die volle Breite
         const windButton = document.getElementById("windButton");
@@ -282,7 +283,7 @@
           // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
           const MAX_FALLBACKS = 18;
           let fallbacks = 0;
-          let startTimestamp = timestamp;
+          const requestedTimestamp = timestamp; // gewählter Zeitpunkt, für den Abbruch
 
           function loadImage(img, url, cam, callback) {
             img.onload = function () {
@@ -292,7 +293,7 @@
             img.onerror = function () {
               if (++fallbacks > MAX_FALLBACKS) {
                 console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
-                timestamp = startTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
+                timestamp = requestedTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
                 updateTimestamp();
                 return;
               }
@@ -312,7 +313,6 @@
 
           loadImage(imgLeft, urlLeft, 9, function (finalUrlLeft) {
             fallbacks = 0; // eigenes Budget für das rechte Bild
-            startTimestamp = timestamp;
             loadImage(imgRight, createImageUrl(timestamp, 10), 10, function (finalUrlRight) {
               replaceImage("imageLeft", finalUrlLeft);
               replaceImage("imageRight", finalUrlRight);
