@@ -527,6 +527,13 @@
           const img = document.getElementById("imageLeft");
           if (lakeCentered || !img.naturalWidth || container.scrollWidth <= container.clientWidth) return;
           lakeCentered = true;
+          scrollToLake();
+        }
+
+        // Handy: See in die Mitte schieben (auch nach dem Rauszoomen, sonst bleibt die alte Scroll-Position stehen)
+        function scrollToLake() {
+          const container = document.querySelector(".image-container");
+          const img = document.getElementById("imageLeft");
           const widget = document.getElementById("boardictionWidget");
           // im Querformat liegt das Widget rechts über dem Bild
           const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
@@ -810,6 +817,8 @@
               const covered = window.innerWidth > window.innerHeight && !document.body.classList.contains("widget-hidden") ? widget.offsetWidth : 0;
               container.scrollLeft = (Math.min(...xs) + Math.max(...xs)) / 2 - (container.clientWidth - covered) / 2;
               container.scrollTop = (Math.min(...ys) + Math.max(...ys)) / 2 - container.clientHeight / 2;
+            } else if (!(zoomed && markers.length) && wingView !== null && wingView.endsWith("|true")) {
+              scrollToLake(); // war auf Treffer gezoomt, jetzt nicht mehr
             }
             sizeMarkers(1);
           } else if (zoomed && markers.length) {
