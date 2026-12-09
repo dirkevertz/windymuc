@@ -44,6 +44,11 @@ const REF_URL = "wingfoil-ref.bin.gz";
 
 const Z_PIXEL = 4; // Pixel gilt als auffällig
 const Z_BLOB = 5.9; // mittlere Stärke eines Flecks (hell oder dunkel); 6.2 übersah 16.11. 14:30 (6,0)
+// Heller Wing und dunkler Fahrer dicht übereinander: dann reicht jedem Fleck eine geringere Stärke.
+// 09.12. 14:50 fiel sonst durch: Wing 5,6 und Fahrer 5,5, 5 px untereinander.
+const Z_PAIR = 5.0;
+const PAIR_DX = 6;
+const PAIR_DY = 10;
 const UNRELIABLE = 0.02; // mehr als 2 % auffällige Seepixel → Bild unklar
 const K = 4; // Nachbarbilder je Seite
 
@@ -310,6 +315,7 @@ function detect(part, mask, cur, nbs) {
   const unreliable = hot / lake > UNRELIABLE;
   const seen = new Uint8Array(n);
   const hits = [];
+  const weak = [];
   const cand = [];
   // hell (sg = 1) und dunkel (sg = −1): Wings gibt es in allen Farben, auf hellem Wasser auch dunkler als die Umgebung
   for (const sg of [1, -1])
@@ -349,8 +355,20 @@ function detect(part, mask, cur, nbs) {
     if (cnt >= 5 && zm >= 5.5) cand.push({ x, y });
     const r = rs / cnt, g = gs / cnt, b = bs / cnt;
     const greenish = g >= r - 5 && g > b + 12; // Wiese in der Sonne
-    if (cnt >= 5 && cnt <= 200 && bw <= 22 && bh <= 26 && bh >= 2 && bw <= 3 * bh && zm >= Z_BLOB && !greenish)
-      hits.push({ x, y, z: zm, x0, y0, x1, y1, dark: sg < 0 });
+    const shapeOk = cnt >= 5 && cnt <= 200 && bw <= 22 && bh <= 26 && bh >= 2 && bw <= 3 * bh && !greenish;
+    if (shapeOk && zm >= Z_BLOB) hits.push({ x, y, z: zm, x0, y0, x1, y1, dark: sg < 0 });
+    else if (shapeOk && zm >= Z_PAIR) weak.push({ x, y, z: zm, x0, y0, x1, y1, dark: sg < 0 });
+  }
+  // schwacher heller und schwacher dunkler Fleck dicht beieinander → ein Wingfoiler (Wing + Fahrer)
+  const used = new Set();
+  for (const a of weak) {
+    if (a.dark || used.has(a)) continue;
+    const b = weak.find((b) => b.dark && !used.has(b) && Math.abs(b.x - a.x) <= PAIR_DX && Math.abs(b.y - a.y) <= PAIR_DY);
+    if (!b) continue;
+    used.add(a);
+    used.add(b);
+    const x0 = Math.min(a.x0, b.x0), y0 = Math.min(a.y0, b.y0), x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1);
+    hits.push({ x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2), z: (a.z + b.z) / 2, x0, y0, x1, y1, dark: false, pair: true });
   }
   return { hits: unreliable ? [] : hits, cand, unreliable };
 }
