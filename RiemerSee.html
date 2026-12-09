@@ -699,6 +699,10 @@
         calendarButton.addEventListener("click", function () {
           // Kalender ein- oder ausblenden
           if (getComputedStyle(calendar).display === "none") {
+            // angezeigten Zeitpunkt vorbelegen (Ortszeit, Format JJJJ-MM-TTTHH:MM)
+            const p = (n) => ("0" + n).slice(-2);
+            document.getElementById("calendarInput").value =
+              timestamp.getFullYear() + "-" + p(timestamp.getMonth() + 1) + "-" + p(timestamp.getDate()) + "T" + p(timestamp.getHours()) + ":" + p(timestamp.getMinutes());
             calendar.style.display = "block";
           } else {
             calendar.style.display = "none";
