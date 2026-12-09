@@ -131,6 +131,11 @@
       }
 
       /* Wingfoiler-Erkennung: Kreis im Bild und Schild oben rechts */
+      /* Bild lädt noch (nach 400 ms sichtbar) */
+      #timestamp.loading::after {
+        content: " · lädt …";
+      }
+
       .image-container.wing-zoomed {
         cursor: zoom-out;
       }
@@ -450,9 +455,7 @@
             wingWorker.postMessage({ cancel: true });
             wingPending.clear();
           }
-          let urlLeft = createImageUrl(timestamp, 9);
-          let urlRight = createImageUrl(timestamp, 10);
-          loadImages(urlLeft, urlRight);
+          loadImages();
           updateTimestamp();
           updateUrl();
         }
@@ -480,57 +483,65 @@
 
         let loadGen = 0; // nur der jüngste Ladevorgang darf Bilder und Zeit setzen
 
-        function loadImages(urlLeft, urlRight) {
+        // Lädt das Bildpaar zum gewählten Zeitpunkt – links und rechts gleichzeitig.
+        // Fehlt ein Bild, geht es in 10-min-Schritten zurück (höchstens 3 Stunden).
+        // Hängt ein Download (kommt bei Panomax ab und zu vor), wird er nach 3 s einmal neu angefragt.
+        function loadImages() {
           const gen = ++loadGen;
-          let imgLeft = new Image();
-          let imgRight = new Image();
-          imgLeft.fetchPriority = imgRight.fetchPriority = "high"; // vor den Kacheln der Erkennung
-
-          // Höchstens 3 Stunden zurück (18 × 10 min), sonst sucht die Seite endlos
-          const MAX_FALLBACKS = 18;
+          const requested = new Date(timestamp);
+          let t = new Date(timestamp);
           let fallbacks = 0;
-          const requestedTimestamp = timestamp; // gewählter Zeitpunkt, für den Abbruch
+          const stamp = document.getElementById("timestamp");
+          const busy = setTimeout(() => gen === loadGen && stamp.classList.add("loading"), 400);
 
-          function loadImage(img, url, cam, callback) {
-            img.onload = function () {
-              if (gen === loadGen) callback(url);
-            };
+          const loadOne = (url) =>
+            new Promise((resolve) => {
+              const img = new Image();
+              img.fetchPriority = "high"; // vor den Kacheln der Erkennung
+              img.onload = () => resolve(true);
+              img.onerror = () => resolve(false);
+              img.src = url;
+            });
 
-            img.onerror = function () {
-              if (gen !== loadGen) return; // inzwischen anderer Zeitpunkt gewählt
-              if (++fallbacks > MAX_FALLBACKS) {
-                console.log("Kein Bild in den letzten 3 Stunden gefunden: " + url);
-                timestamp = requestedTimestamp; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
+          // step: ein Zeitpunkt; bei Hänger läuft ein zweiter Versuch parallel, der schnellere gewinnt
+          const attempt = (retry, step) => {
+            step = step || { done: false };
+            const bust = retry ? "?r=" + Date.now() : "";
+            const urls = [createImageUrl(t, 9) + bust, createImageUrl(t, 10) + bust];
+            const watchdog = retry ? null : setTimeout(() => !step.done && gen === loadGen && attempt(true, step), 3000);
+            Promise.all(urls.map(loadOne)).then(([okLeft, okRight]) => {
+              if (step.done || gen !== loadGen) return; // schon erledigt oder inzwischen anderer Zeitpunkt
+              if (!okLeft || !okRight) {
+                if (!retry && watchdog !== null && step.retrying) return; // der zweite Versuch läuft noch
+              }
+              step.done = true;
+              clearTimeout(watchdog);
+              if (okLeft && okRight) {
+                clearTimeout(busy);
+                stamp.classList.remove("loading");
+                timestamp = t;
+                replaceImage("imageLeft", urls[0]);
+                replaceImage("imageRight", urls[1]);
                 updateTimestamp();
-                document.getElementById("timestamp").textContent += " – kein Bild";
+                detectWings(timestamp);
                 return;
               }
-              console.log(
-                "Fehler beim Laden des Bildes von " +
-                  url +
-                  ". Versuche es mit dem Bild von vor 10 Minuten."
-              );
-              timestamp = getPreviousTimestamp(timestamp);
-              let newUrl = createImageUrl(timestamp, cam) + "?t=" + Date.now();
-              console.log("newUrl: " + newUrl);
-              loadImage(img, newUrl, cam, callback);
-            };
-
-            img.src = url;
-          }
-
-          loadImage(imgLeft, urlLeft, 9, function (finalUrlLeft) {
-            fallbacks = 0; // eigenes Budget für das rechte Bild
-            const leftTime = timestamp.getTime();
-            loadImage(imgRight, createImageUrl(timestamp, 10), 10, function (finalUrlRight) {
-              // rechtes Bild musste weiter zurück: links dieselbe Zeit zeigen, sonst passen die Kreise nicht
-              if (timestamp.getTime() !== leftTime) finalUrlLeft = createImageUrl(timestamp, 9);
-              replaceImage("imageLeft", finalUrlLeft);
-              replaceImage("imageRight", finalUrlRight);
-              updateTimestamp();
-              detectWings(timestamp);
+              if (++fallbacks > 18) {
+                console.log("Kein Bild in den letzten 3 Stunden gefunden: " + urls[0]);
+                clearTimeout(busy);
+                stamp.classList.remove("loading");
+                timestamp = requested; // Anzeige und Navigation bleiben beim gewählten Zeitpunkt
+                updateTimestamp();
+                stamp.textContent += " – kein Bild";
+                return;
+              }
+              console.log("Kein Bild für " + urls[0] + ", versuche das von 10 Minuten vorher.");
+              t = getPreviousTimestamp(t);
+              attempt(false);
             });
-          });
+            if (retry) step.retrying = true;
+          };
+          attempt(false);
         }
 
         // Bild am Platz tauschen: Reihenfolge und Scrollposition (Handy) bleiben erhalten
@@ -714,6 +725,7 @@
         // Der Worker rechnet nur die jüngste Anfrage zu Ende; schnelles Blättern stapelt nichts.
         const wingResults = new Map(); // Zeit (ms) → Ergebnis des Workers
         let wingWorker = null;
+        let wingDelay = null; // Wartezeit vor dem Start einer Erkennung
         let wingRequest = 0;
         let wingShown = null; // Zeitpunkt, dessen Ergebnis gerade angezeigt wird
         const wingPending = new Set(); // laufende Anfragen, damit der Minutentakt nichts doppelt startet
@@ -760,8 +772,13 @@
               wingWorker = null; // beim nächsten Bild neu starten
             };
           }
-          wingPending.add(target);
-          wingWorker.postMessage({ id: ++wingRequest, target: target, now: Date.now() });
+          // erst rechnen, wenn du kurz stehen bleibst: beim schnellen Blättern keine Downloads (Panomax drosselt sonst)
+          clearTimeout(wingDelay);
+          wingDelay = setTimeout(function () {
+            if (timestamp.getTime() !== target || wingPending.has(target)) return; // inzwischen weitergeblättert
+            wingPending.add(target);
+            wingWorker.postMessage({ id: ++wingRequest, target: target, now: Date.now() });
+          }, 1000);
         }
 
         const isPhone = () => window.matchMedia("(max-width: 760px), (max-height: 500px)").matches;
