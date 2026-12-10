@@ -11,6 +11,11 @@
         --widget-width: 360px; /* Breite, für die das Widget gebaut ist */
       }
 
+      /* Mit Wetter hat das Widget vier Zeilen mehr (Qualität, Himmel, Regen, Temperatur) */
+      html.widget-weather {
+        --widget-height: min(480px, calc(100vh - 80px));
+      }
+
       body {
         margin: 0; /* Entferne Standard-Margins */
       }
@@ -235,6 +240,10 @@
         cursor: pointer;
       }
 
+      .navigation-button[aria-pressed="false"] {
+        opacity: 0.6; /* ausgeschaltet */
+      }
+
       .navigation-button {
         background-color: rgba(0, 0, 0, 0.5);
         color: white;
@@ -348,6 +357,9 @@
           <button class="navigation-button" id="windButton" title="Windvorhersage ein/aus" aria-pressed="true">
             &#127788;
           </button>
+          <button class="navigation-button" id="weatherButton" title="Wetter in der Vorhersage ein/aus" aria-pressed="false">
+            &#127780;
+          </button>
           <select class="unit-select" id="unitSelect" title="Einheit für Messung und Vorhersage" aria-label="Einheit">
             <option value="kn">kn</option>
             <option value="kmh">km/h</option>
@@ -388,14 +400,18 @@
           if (UNITS[saved]) unit = saved;
         } catch (e) {} // ohne Speicher (z. B. privater Modus) bleibt km/h
 
-        function applyUnit() {
-          document.getElementById("unitSelect").value = unit;
+        // Widget-Adresse ändern; nur bei echter Änderung neu laden
+        function setWidgetParam(key, value) {
           const frame = document.querySelector("#boardictionWidget iframe");
           const src = new URL(frame.src);
-          if (src.searchParams.get("unit") !== unit) {
-            src.searchParams.set("unit", unit);
-            frame.src = src.toString();
-          }
+          if (src.searchParams.get(key) === value) return;
+          src.searchParams.set(key, value);
+          frame.src = src.toString();
+        }
+
+        function applyUnit() {
+          document.getElementById("unitSelect").value = unit;
+          setWidgetParam("unit", unit);
           // Diagramm über Chart.js holen: das globale `myChart` ist vor dem Laden das <canvas id="myChart">
           const chart = window.Chart ? Chart.getChart("myChart") : null;
           if (chart) {
@@ -423,6 +439,46 @@
           windButton.setAttribute("aria-pressed", String(!hidden));
         });
 
+        // Wetter (Himmel, Regen, Temperatur) im Widget ein-/ausblenden; die Wahl merkt sich der Browser
+        const weatherButton = document.getElementById("weatherButton");
+        let weather = false;
+        try {
+          weather = localStorage.getItem("widgetWeather") === "1";
+        } catch (e) {}
+        function applyWeather() {
+          document.documentElement.classList.toggle("widget-weather", weather);
+          weatherButton.setAttribute("aria-pressed", String(weather));
+          setWidgetParam("details", weather ? "all" : "wind");
+        }
+        weatherButton.addEventListener("click", function () {
+          weather = !weather;
+          try {
+            localStorage.setItem("widgetWeather", weather ? "1" : "0");
+          } catch (e) {}
+          if (weather && document.body.classList.contains("widget-hidden")) windButton.click(); // Wetter sieht man nur im Widget
+          applyWeather();
+          window.dispatchEvent(new Event("resize")); // Widget ist jetzt höher: Ausschnitt neu einpassen
+        });
+        applyWeather();
+
+        // Das Widget zeigt „heute“ vom Zeitpunkt des Ladens. Bleibt die Seite offen, nach Mitternacht neu laden.
+        // Der Parameter r ändert die Adresse, sonst käme die Vorhersage von gestern aus dem Browser-Cache (30 min).
+        // Messwerte im Automodus alle 10 Minuten neu holen (das Diagramm zeigt die letzten 24 Stunden)
+        let windDataAt = 0;
+        function refreshWindData() {
+          if (Date.now() - windDataAt < 10 * 60 * 1000) return;
+          if (typeof loadWindData === "function") loadWindData(); // steht im zweiten Skript, das nach Chart.js kommt
+        }
+
+        const today = () => new Date().toDateString();
+        let widgetDay = today();
+        function refreshWidget() {
+          if (today() === widgetDay) return;
+          widgetDay = today();
+          const d = new Date();
+          setWidgetParam("r", d.getFullYear() + ("0" + (d.getMonth() + 1)).slice(-2) + ("0" + d.getDate()).slice(-2));
+        }
+
         function createImageUrl(date, cam) {
           let dateString =
             date.getFullYear() +
@@ -447,7 +503,11 @@
         }
 
         function updateImages() {
-          if (auto == true) timestamp = new Date();
+          if (auto == true) {
+            timestamp = new Date();
+            refreshWidget();
+            refreshWindData();
+          }
           let minutes = Math.floor(timestamp.getMinutes() / 10) * 10; // auf 10er Minuten gehen
           timestamp.setMinutes(minutes, 0, 0);
           // Erkennung für einen anderen Zeitpunkt läuft noch: abbrechen, sonst wartet das normale Bild auf ihre Downloads
@@ -932,8 +992,12 @@
       </script>
       <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
       <script>
-        document.addEventListener("DOMContentLoaded", function () {
+        document.addEventListener("DOMContentLoaded", loadWindData);
+
+        function loadWindData() {
           const chartContainer = document.getElementById("myChart");
+          if (!chartContainer) return; // Laden ist früher endgültig fehlgeschlagen
+          windDataAt = Date.now(); // auch bei Fehlern: nicht jede Minute neu versuchen
 
           fetch(
             "https://windyapp.co/apiV9.php?method=getMeteostationDataAndInfo&meteostationID=DWD_3379"
@@ -960,6 +1024,15 @@
                 ms: item.wind_max,
                 y: UNITS[unit].fromMs(item.wind_max),
               }));
+
+              const existing = Chart.getChart("myChart");
+              if (existing) {
+                existing.data.datasets[0].data = windAvg;
+                existing.data.datasets[1].data = windMax;
+                existing.update("none");
+                markChart();
+                return;
+              }
 
               myChart = new Chart(chartContainer, {
                 type: "line",
@@ -1026,9 +1099,10 @@
             })
             .catch((error) => {
               console.log("Winddaten nicht geladen: " + error);
-              chartContainer.parentNode.textContent = "Winddaten gerade nicht verfügbar.";
+              // Diagramm steht schon: alte Werte stehen lassen, in 10 Minuten neuer Versuch
+              if (!Chart.getChart("myChart")) chartContainer.parentNode.textContent = "Winddaten gerade nicht verfügbar.";
             });
-        });
+        }
         // Funktion zum Anzeigen der Daten
         function showData(date) {
           if (date != null && date > new Date()) date = null; // Zukunft → aktuelles Bild
